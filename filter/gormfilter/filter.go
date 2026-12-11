@@ -234,9 +234,14 @@ func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *optio
 				}
 			}
 			if len(subExprs) > 0 {
-				if key == "And" {
+				switch {
+				case key == "And":
 					exprs = append(exprs, clause.And(subExprs...))
-				} else {
+				case len(subExprs) == 1:
+					// GORM joins a one-element clause.OrConditions to the previous
+					// expression with OR, which would turn "a AND OR(b)" into "a OR b".
+					exprs = append(exprs, subExprs[0])
+				default:
 					exprs = append(exprs, clause.Or(subExprs...))
 				}
 			}
