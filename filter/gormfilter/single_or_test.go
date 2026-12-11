@@ -59,6 +59,19 @@ func TestSingleElementOrKeepsSiblingConditions(t *testing.T) {
 			wantIDs: []string{},
 		},
 		{
+			name:    "Or whose other elements are empty",
+			filter:  &UserFilter{CompanyID: mine, Or: []*UserFilter{{}, otherCompany}},
+			wantIDs: []string{},
+		},
+		{
+			name: "single Or inside a relationship filter",
+			filter: &UserFilter{Company: &CompanyFilter{
+				ID: mine,
+				Or: []*CompanyFilter{{ID: &filter.ID{Eq: lo.ToPtr("other")}}},
+			}},
+			wantIDs: []string{},
+		},
+		{
 			name:    "single Or inside Not",
 			filter:  &UserFilter{CompanyID: mine, Not: &UserFilter{Or: []*UserFilter{ageIs20}}},
 			wantIDs: []string{"m2"},
