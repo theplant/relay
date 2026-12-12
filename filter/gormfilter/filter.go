@@ -36,9 +36,20 @@ type options struct {
 	disableBelongsTo bool
 	disableHasOne    bool
 	fieldColumnHook  func(next FieldColumnFunc) FieldColumnFunc
+	complexityLimits *filterpkg.ComplexityLimits
 }
 
 type Option func(*options)
+
+// WithComplexityLimits replaces the filter.DefaultLimits a typed filter is checked
+// against when it is passed to Scope; nil turns the check off. Use nil only for a
+// filter the server built itself, such as an In over a long list of its own IDs.
+// A map[string]any is not checked here: protofilter.ToMap and filter.ToMap check it.
+func WithComplexityLimits(limits *filterpkg.ComplexityLimits) Option {
+	return func(o *options) {
+		o.complexityLimits = limits
+	}
+}
 
 // WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
 // This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
@@ -157,7 +168,7 @@ func Scope(filter any, opts ...Option) func(db *gorm.DB) *gorm.DB {
 			return db
 		}
 
-		options := &options{}
+		options := &options{complexityLimits: filterpkg.DefaultLimits}
 		for _, opt := range opts {
 			opt(options)
 		}
@@ -193,12 +204,11 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 		filterMap = filter.(map[string]any)
 	} else {
 		var err error
-		filterMap, err = filterpkg.ToMap(filter)
+		filterMap, err = filterpkg.ToMap(filter, filterpkg.WithComplexityLimits(opts.complexityLimits))
 		if err != nil {
 			return nil, err
 		}
 	}
-
 	expr, err := buildFilterExpr(stmt, filterMap, opts)
 	if err != nil {
 		return nil, err
