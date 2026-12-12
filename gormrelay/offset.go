@@ -127,7 +127,11 @@ func (a *OffsetFinder[T]) Find(ctx context.Context, orderBy []relay.Order, skip,
 
 		nodes = make([]T, nodesVal.Len())
 		for i := 0; i < nodesVal.Len(); i++ {
-			nodes[i] = nodesVal.Index(i).Interface().(T)
+			node, ok := nodesVal.Index(i).Interface().(T)
+			if !ok {
+				return nil, errors.Errorf("db.Model type %s does not match the paginated type %T", nodesVal.Type().Elem(), node)
+			}
+			nodes[i] = node
 		}
 	} else {
 		if err := db.Find(&nodes).Error; err != nil {

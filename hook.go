@@ -8,9 +8,49 @@ import (
 	"github.com/theplant/relay/internal/hook"
 )
 
+// Default limits applied by every paginator built with New that has no EnsureLimits hook.
+const (
+	DefaultLimit    = 10
+	DefaultMaxLimit = 100
+)
+
+type ctxKeyLimitsEnsured struct{}
+
+func limitsEnsured(ctx context.Context) bool {
+	ok, _ := ctx.Value(ctxKeyLimitsEnsured{}).(bool)
+	return ok
+}
+
+func ensureLimits[T any](req *PaginateRequest[T], defaultLimit, maxLimit int) {
+	if req.First != nil {
+		if *req.First > maxLimit {
+			req.First = &maxLimit
+		}
+		if *req.First < 0 {
+			req.First = &defaultLimit
+		}
+	}
+	if req.Last != nil {
+		if *req.Last > maxLimit {
+			req.Last = &maxLimit
+		}
+		if *req.Last < 0 {
+			req.Last = &defaultLimit
+		}
+	}
+	if req.First == nil && req.Last == nil {
+		if req.After == nil && req.Before != nil {
+			req.Last = &defaultLimit
+		} else {
+			req.First = &defaultLimit
+		}
+	}
+}
+
 // EnsureLimits ensures that the limit is within the range 0 -> maxLimit and uses defaultLimit if limit is not set or is negative
 // This method introduced a breaking change in version 0.4.0, intentionally swapping the order of parameters to strongly indicate the breaking change.
 // https://github.com/theplant/relay/compare/genx?expand=1#diff-02f50901140d6057da6310a106670552aa766a093efbc2200fb34c099b762131R14
+// Without it, New applies DefaultLimit and DefaultMaxLimit.
 func EnsureLimits[T any](defaultLimit, maxLimit int) func(next Paginator[T]) Paginator[T] {
 	if defaultLimit < 0 {
 		panic("defaultLimit cannot be negative")
@@ -20,30 +60,10 @@ func EnsureLimits[T any](defaultLimit, maxLimit int) func(next Paginator[T]) Pag
 	}
 	return func(next Paginator[T]) Paginator[T] {
 		return PaginatorFunc[T](func(ctx context.Context, req *PaginateRequest[T]) (*Connection[T], error) {
-			if req.First != nil {
-				if *req.First > maxLimit {
-					req.First = &maxLimit
-				}
-				if *req.First < 0 {
-					req.First = &defaultLimit
-				}
+			if req != nil { // paginate rejects a nil request
+				ensureLimits(req, defaultLimit, maxLimit)
 			}
-			if req.Last != nil {
-				if *req.Last > maxLimit {
-					req.Last = &maxLimit
-				}
-				if *req.Last < 0 {
-					req.Last = &defaultLimit
-				}
-			}
-			if req.First == nil && req.Last == nil {
-				if req.After == nil && req.Before != nil {
-					req.Last = &defaultLimit
-				} else {
-					req.First = &defaultLimit
-				}
-			}
-			return next.Paginate(ctx, req)
+			return next.Paginate(context.WithValue(ctx, ctxKeyLimitsEnsured{}, true), req)
 		})
 	}
 }
@@ -51,7 +71,9 @@ func EnsureLimits[T any](defaultLimit, maxLimit int) func(next Paginator[T]) Pag
 func EnsurePrimaryOrderBy[T any](primaryOrderBy ...Order) func(next Paginator[T]) Paginator[T] {
 	return func(next Paginator[T]) Paginator[T] {
 		return PaginatorFunc[T](func(ctx context.Context, req *PaginateRequest[T]) (*Connection[T], error) {
-			req.OrderBy = AppendPrimaryOrderBy(req.OrderBy, primaryOrderBy...)
+			if req != nil { // paginate rejects a nil request
+				req.OrderBy = AppendPrimaryOrderBy(req.OrderBy, primaryOrderBy...)
+			}
 			return next.Paginate(ctx, req)
 		})
 	}

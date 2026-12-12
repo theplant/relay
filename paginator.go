@@ -74,6 +74,9 @@ type ApplyCursorsFunc[T any] func(ctx context.Context, req *ApplyCursorsRequest)
 // https://relay.dev/graphql/connections.htm#sec-Pagination-algorithm
 // https://relay.dev/graphql/connections.htm#sec-undefined.PageInfo.Fields
 func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsFunc ApplyCursorsFunc[T]) (*Connection[T], error) {
+	if req == nil {
+		return nil, errors.New("paginate request must not be nil")
+	}
 	if req.First == nil && req.Last == nil {
 		return nil, errors.New("first or last must be set")
 	}
@@ -120,6 +123,9 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	})
 	if err != nil {
 		return nil, err
+	}
+	if rsp == nil {
+		return nil, errors.New("ApplyCursorsFunc returned a nil response without an error")
 	}
 
 	lazyEdges := rsp.LazyEdges
@@ -234,6 +240,15 @@ func New[T any](applyCursorsFunc ApplyCursorsFunc[T], hooks ...func(next Paginat
 		if cursorHook != nil {
 			applyCursors = cursorHook(applyCursors)
 		}
+		if limitsEnsured(ctx) {
+			// The mark is for this paginator only: another paginator called with this
+			// context (from a node processor, say) must apply its own limits.
+			ctx = context.WithValue(ctx, ctxKeyLimitsEnsured{}, false)
+		} else if req != nil {
+			// A paginator without EnsureLimits must not let a client fetch the whole table.
+			// Unlike EnsureLimits, a negative value is left for paginate to reject.
+			applyDefaultLimits(req)
+		}
 		return paginate(ctx, req, applyCursors)
 	})
 
@@ -242,4 +257,21 @@ func New[T any](applyCursorsFunc ApplyCursorsFunc[T], hooks ...func(next Paginat
 		p = hook(p)
 	}
 	return p
+}
+
+func applyDefaultLimits[T any](req *PaginateRequest[T]) {
+	maxLimit, defaultLimit := DefaultMaxLimit, DefaultLimit
+	if req.First != nil && *req.First > maxLimit {
+		req.First = &maxLimit
+	}
+	if req.Last != nil && *req.Last > maxLimit {
+		req.Last = &maxLimit
+	}
+	if req.First == nil && req.Last == nil {
+		if req.After == nil && req.Before != nil {
+			req.Last = &defaultLimit
+		} else {
+			req.First = &defaultLimit
+		}
+	}
 }

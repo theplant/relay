@@ -302,7 +302,7 @@ func TestParseProtoOrderField(t *testing.T) {
 		{
 			name:  "order by id",
 			field: testdatav1.ProductOrderField_PRODUCT_ORDER_FIELD_ID,
-			want:  "Id",
+			want:  "ID",
 		},
 		{
 			name:  "order by created_at",
@@ -363,7 +363,7 @@ func TestParseProtoOrderBy(t *testing.T) {
 				},
 			},
 			want: []relay.Order{
-				{Field: "Id", Direction: relay.OrderDirectionAsc},
+				{Field: "ID", Direction: relay.OrderDirectionAsc},
 			},
 		},
 		{
@@ -380,7 +380,7 @@ func TestParseProtoOrderBy(t *testing.T) {
 			},
 			want: []relay.Order{
 				{Field: "CreatedAt", Direction: relay.OrderDirectionDesc},
-				{Field: "Id", Direction: relay.OrderDirectionAsc},
+				{Field: "ID", Direction: relay.OrderDirectionAsc},
 			},
 		},
 		{
@@ -829,4 +829,29 @@ func TestProductService_ListProducts(t *testing.T) {
 	// post-process the resulting map. Example:
 	// step1, _ := protofilter.ToMap(filter, protofilter.WithTransformHook(hook1))
 	// step2, _ := filter.Transform(step1, transformer)
+}
+
+func TestParsePagination(t *testing.T) {
+	orderBy := []relay.Order{{Field: "ID", Direction: relay.OrderDirectionAsc}}
+
+	t.Run("nil pagination", func(t *testing.T) {
+		req := protorelay.ParsePagination[*Product](nil, orderBy...)
+		require.NotNil(t, req)
+		assert.Equal(t, orderBy, req.OrderBy)
+		assert.Nil(t, req.After)
+		assert.Nil(t, req.Before)
+		assert.Nil(t, req.First)
+		assert.Nil(t, req.Last)
+	})
+
+	t.Run("fields are copied", func(t *testing.T) {
+		req := protorelay.ParsePagination[*Product](&relayv1.Pagination{
+			After: lo.ToPtr("a"),
+			First: lo.ToPtr[int32](10),
+		}, orderBy...)
+		assert.Equal(t, lo.ToPtr("a"), req.After)
+		assert.Nil(t, req.Before)
+		assert.Equal(t, lo.ToPtr(10), req.First)
+		assert.Nil(t, req.Last)
+	})
 }

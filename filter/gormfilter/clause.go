@@ -78,12 +78,10 @@ func (not NotConditions) Build(builder clause.Builder) {
 
 		for idx, c := range not.Exprs {
 			if idx > 0 {
-				switch c.(type) {
-				case clause.OrConditions:
-					_, _ = builder.WriteString(clause.OrWithSpace)
-				default:
-					_, _ = builder.WriteString(clause.AndWithSpace)
-				}
+				// The expressions are the parts of one AND group. GORM's clause.Not
+				// joins an OrConditions with OR here, which would turn
+				// NOT (a AND (b OR c)) into NOT (a OR (b OR c)).
+				_, _ = builder.WriteString(clause.AndWithSpace)
 			}
 
 			e, wrapInParentheses := c.(clause.Expr)

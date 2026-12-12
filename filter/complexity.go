@@ -14,6 +14,7 @@ type ComplexityLimits struct {
 	MaxLogicalOperators int // Maximum number of logical operators (And/Or/Not)
 	MaxLogicalDepth     int // Maximum nesting depth of logical operators
 	MaxOrBranches       int // Maximum branches in a single Or operator
+	MaxListLength       int // Maximum values in a single list operand such as In or NotIn
 }
 
 // ComplexityResult contains the calculated complexity metrics of a filter.
@@ -23,6 +24,7 @@ type ComplexityResult struct {
 	LogicalOperators int // Total number of logical operators
 	LogicalDepth     int // Deepest logical operator nesting
 	OrBranches       int // Maximum branches found in any Or operator
+	ListLength       int // Longest list operand found in any field filter
 }
 
 // Predefined complexity limits
@@ -34,6 +36,7 @@ var (
 		MaxLogicalOperators: 5,
 		MaxLogicalDepth:     2,
 		MaxOrBranches:       3,
+		MaxListLength:       100,
 	}
 
 	// StrictLimits provides tighter limits for security-sensitive contexts.
@@ -43,6 +46,7 @@ var (
 		MaxLogicalOperators: 3,
 		MaxLogicalDepth:     1,
 		MaxOrBranches:       2,
+		MaxListLength:       20,
 	}
 
 	// RelaxedLimits provides looser limits for trusted/internal use.
@@ -52,6 +56,7 @@ var (
 		MaxLogicalOperators: 10,
 		MaxLogicalDepth:     3,
 		MaxOrBranches:       5,
+		MaxListLength:       1000,
 	}
 )
 
@@ -82,6 +87,9 @@ func CheckComplexity(filterMap map[string]any, limits *ComplexityLimits) error {
 	}
 	if limits.MaxOrBranches > 0 && result.OrBranches > limits.MaxOrBranches {
 		return errors.Errorf("filter Or branches %d exceeds limit %d", result.OrBranches, limits.MaxOrBranches)
+	}
+	if limits.MaxListLength > 0 && result.ListLength > limits.MaxListLength {
+		return errors.Errorf("filter list length %d exceeds limit %d", result.ListLength, limits.MaxListLength)
 	}
 
 	return nil
@@ -131,6 +139,11 @@ func calculateComplexityRecursive(m map[string]any, depth int, logicalDepth int,
 			} else {
 				// Field filter - count it
 				result.TotalFields++
+				for _, operand := range valueMap {
+					if list, ok := operand.([]any); ok && len(list) > result.ListLength {
+						result.ListLength = len(list)
+					}
+				}
 			}
 		}
 	}

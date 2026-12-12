@@ -1,0 +1,72 @@
+package filter_test
+
+import (
+	"testing"
+
+	"github.com/samber/lo"
+	"github.com/stretchr/testify/require"
+
+	"github.com/theplant/relay/filter"
+)
+
+type itemFilter struct {
+	Or   []*itemFilter
+	Name *filter.String
+}
+
+func fourBranches() *itemFilter {
+	f := &itemFilter{}
+	for _, n := range []string{"a", "b", "c", "d"} {
+		f.Or = append(f.Or, &itemFilter{Name: &filter.String{Eq: lo.ToPtr(n)}})
+	}
+	return f
+}
+
+// A typed filter usually comes from a client (a GraphQL input, say), so ToMap
+// checks it against DefaultLimits unless told otherwise.
+func TestToMapChecksComplexity(t *testing.T) {
+	_, err := filter.ToMap(fourBranches())
+	require.ErrorContains(t, err, "exceeds limit")
+
+	_, err = filter.ToMap(fourBranches(), filter.WithComplexityLimits(filter.RelaxedLimits))
+	require.NoError(t, err)
+
+	_, err = filter.ToMap(fourBranches(), filter.WithComplexityLimits(nil))
+	require.NoError(t, err, "nil limits turn the check off")
+}
+
+// Neq is an operator like Eq, not a relationship to recurse into.
+func TestNeqIsAnOperator(t *testing.T) {
+	require.NoError(t, filter.CheckComplexity(map[string]any{"name": map[string]any{"neq": "x"}}, filter.DefaultLimits))
+	_, err := filter.ToMap(&itemFilter{Name: &filter.String{Neq: lo.ToPtr("x")}})
+	require.NoError(t, err)
+}
+
+// A float64 holds integers exactly only up to 2^53. Beyond that an Eq on an ID
+// would be rounded and match a neighbouring row.
+func TestToMapKeepsBigIntegersExact(t *testing.T) {
+	type F struct{ ID *filter.Int }
+	big := 1<<53 + 1
+	m, err := filter.ToMap(&F{ID: &filter.Int{Eq: &big, In: []int{big, 7}}})
+	require.NoError(t, err)
+	id := m["ID"].(map[string]any)
+	require.Equal(t, int64(big), id["Eq"])
+	require.Equal(t, []any{int64(big), float64(7)}, id["In"])
+}
+
+// An empty In or Or matches nothing. Dropping it, as pruning would, turns a
+// filter built from "the IDs this caller may see" into no filter at all.
+func TestToMapRefusesEmptyInAndOr(t *testing.T) {
+	type F struct {
+		ID *filter.Int
+		Or []*F
+	}
+	_, err := filter.ToMap(&F{ID: &filter.Int{In: []int{}}})
+	require.ErrorContains(t, err, "filter ID.In is an empty list")
+	_, err = filter.ToMap(&F{Or: []*F{}})
+	require.ErrorContains(t, err, "filter Or is an empty list")
+
+	m, err := filter.ToMap(&F{ID: &filter.Int{In: nil, NotIn: []int{}}, Or: nil})
+	require.NoError(t, err)
+	require.Empty(t, m)
+}

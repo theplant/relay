@@ -10,6 +10,9 @@ import (
 	"github.com/theplant/relay"
 )
 
+// Base64 only encodes cursors; it does not hide them. A keyset cursor carries the
+// values of the order-by fields of a row, so anyone can decode it and read them.
+// Use GCM when a client can order by a field it must not see.
 func Base64[T any](next relay.ApplyCursorsFunc[T]) relay.ApplyCursorsFunc[T] {
 	return func(ctx context.Context, req *relay.ApplyCursorsRequest) (*relay.ApplyCursorsResponse[T], error) {
 		if req.After != nil {
