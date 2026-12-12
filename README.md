@@ -52,7 +52,10 @@ conn, err := p.Paginate(
 
 ### Cursor Encryption
 
-If you need to encrypt cursors, you can use `cursor.Base64` or `cursor.GCM` wrappers:
+Wrap the adapter with `cursor.Base64` to encode cursors, or with `cursor.GCM` to encrypt them.
+
+> [!WARNING]
+> **`cursor.Base64` does not hide anything.** A keyset cursor carries the values of the row's order-by fields, and anyone can decode it. If a client can choose to order by a field it must not see, it can read that field from the cursor. Use `cursor.GCM` for such APIs, or only let clients order by an allowlist (a proto enum, for example) of fields they may see.
 
 ```go
 // Encode cursors with Base64
