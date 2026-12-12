@@ -25,7 +25,7 @@ p := relay.New(
         // Keyset-based pagination
         return gormrelay.NewKeysetAdapter[*User](db)(ctx, req)
     }),
-    // defaultLimit / maxLimit
+    // defaultLimit / maxLimit; without it, relay.DefaultLimit (10) / relay.DefaultMaxLimit (100)
     relay.EnsureLimits[*User](10, 100),
     // Append primary sorting fields, if any are unspecified
     relay.EnsurePrimaryOrderBy[*User](

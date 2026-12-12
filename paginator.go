@@ -234,6 +234,11 @@ func New[T any](applyCursorsFunc ApplyCursorsFunc[T], hooks ...func(next Paginat
 		if cursorHook != nil {
 			applyCursors = cursorHook(applyCursors)
 		}
+		if req != nil && !limitsEnsured(ctx) {
+			// A paginator without EnsureLimits must not let a client fetch the whole table.
+			// Unlike EnsureLimits, a negative value is left for paginate to reject.
+			applyDefaultLimits(req)
+		}
 		return paginate(ctx, req, applyCursors)
 	})
 
@@ -242,4 +247,21 @@ func New[T any](applyCursorsFunc ApplyCursorsFunc[T], hooks ...func(next Paginat
 		p = hook(p)
 	}
 	return p
+}
+
+func applyDefaultLimits[T any](req *PaginateRequest[T]) {
+	maxLimit, defaultLimit := DefaultMaxLimit, DefaultLimit
+	if req.First != nil && *req.First > maxLimit {
+		req.First = &maxLimit
+	}
+	if req.Last != nil && *req.Last > maxLimit {
+		req.Last = &maxLimit
+	}
+	if req.First == nil && req.Last == nil {
+		if req.After == nil && req.Before != nil {
+			req.Last = &defaultLimit
+		} else {
+			req.First = &defaultLimit
+		}
+	}
 }

@@ -8,9 +8,23 @@ import (
 	"github.com/theplant/relay/internal/hook"
 )
 
+// Default limits applied by every paginator built with New that has no EnsureLimits hook.
+const (
+	DefaultLimit    = 10
+	DefaultMaxLimit = 100
+)
+
+type ctxKeyLimitsEnsured struct{}
+
+func limitsEnsured(ctx context.Context) bool {
+	ok, _ := ctx.Value(ctxKeyLimitsEnsured{}).(bool)
+	return ok
+}
+
 // EnsureLimits ensures that the limit is within the range 0 -> maxLimit and uses defaultLimit if limit is not set or is negative
 // This method introduced a breaking change in version 0.4.0, intentionally swapping the order of parameters to strongly indicate the breaking change.
 // https://github.com/theplant/relay/compare/genx?expand=1#diff-02f50901140d6057da6310a106670552aa766a093efbc2200fb34c099b762131R14
+// Without it, New applies DefaultLimit and DefaultMaxLimit.
 func EnsureLimits[T any](defaultLimit, maxLimit int) func(next Paginator[T]) Paginator[T] {
 	if defaultLimit < 0 {
 		panic("defaultLimit cannot be negative")
@@ -43,7 +57,7 @@ func EnsureLimits[T any](defaultLimit, maxLimit int) func(next Paginator[T]) Pag
 					req.First = &defaultLimit
 				}
 			}
-			return next.Paginate(ctx, req)
+			return next.Paginate(context.WithValue(ctx, ctxKeyLimitsEnsured{}, true), req)
 		})
 	}
 }
