@@ -41,8 +41,6 @@ type options struct {
 
 type Option func(*options)
 
-// WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
-// This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
 // likeEscaper makes % and _ in the input match literally. The escape character is
 // named in the SQL (ESCAPE '!') because databases disagree on a default: SQLite has
 // none, and MySQL reads a backslash in a string literal as its own escape.
@@ -61,6 +59,8 @@ func WithComplexityLimits(limits *filterpkg.ComplexityLimits) Option {
 	}
 }
 
+// WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
+// This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
 func WithDisableBelongsTo() Option {
 	return func(o *options) {
 		o.disableBelongsTo = true
