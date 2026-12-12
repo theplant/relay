@@ -86,18 +86,17 @@ func ParseEnum(v protoreflect.Enum) (string, error) {
 	descriptor := v.Descriptor()
 	prefix := toScreamingSnakeCase(string(descriptor.Name())) + "_"
 
-	// Use String() method to get full enum name
-	// e.g., "PRODUCT_STATUS_DRAFT"
-	stringer, ok := v.(interface{ String() string })
-	if !ok {
-		return "", errors.New("enum does not implement String() method")
+	// Read the name from the descriptor, which a dynamicpb enum has too; it has no
+	// String method.
+	value := descriptor.Values().ByNumber(v.Number())
+	if value == nil {
+		return "", errors.Errorf("invalid enum value %d", v.Number())
 	}
-	fullName := stringer.String()
+	fullName := string(value.Name())
 
 	// Remove prefix to get the actual value
 	// e.g., "PRODUCT_STATUS_DRAFT" -> "DRAFT"
 	if !strings.HasPrefix(fullName, prefix) {
-		// Invalid enum values will return numeric strings like "99999"
 		return "", errors.Errorf("invalid enum value %s (expected prefix %s)", fullName, prefix)
 	}
 
