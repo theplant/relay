@@ -124,8 +124,10 @@ func (o *TransformOutput) skip() bool {
 // TransformFunc is a function that transforms keys and values.
 type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
-// Transform applies transformations to a filter map.
-func Transform(sourceMap map[string]any, transform TransformFunc) (map[string]any, error) {
+// Transform applies transformations to a filter map. Its result is pruned like ToMap's,
+// and refused where pruning would widen the query (see ToMap), because gormfilter.Scope
+// trusts the Map it returns. Pass a map without empty lists standing for unset fields.
+func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
 	}
@@ -133,8 +135,12 @@ func Transform(sourceMap map[string]any, transform TransformFunc) (map[string]an
 	if err := transformMap(sourceMap, rootMap, nil, nil, transform); err != nil {
 		return nil, err
 	}
-	Prune(rootMap)
-	return rootMap, nil
+	// Check the output: its keys are the ones Scope reads, and a hook that skips a key
+	// can leave an Or item or a Not empty.
+	if err := pruneFilter(rootMap, ""); err != nil {
+		return nil, err
+	}
+	return Map(rootMap), nil
 }
 
 func transformMap(
@@ -297,6 +303,7 @@ func appendContainer(parent []any, container any) []any {
 
 var knownKeys = map[string]bool{
 	"eq":          true,
+	"neq":         true,
 	"in":          true,
 	"not_in":      true,
 	"contains":    true,

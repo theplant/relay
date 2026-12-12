@@ -36,9 +36,20 @@ type options struct {
 	disableBelongsTo bool
 	disableHasOne    bool
 	fieldColumnHook  func(next FieldColumnFunc) FieldColumnFunc
+	complexityLimits *filterpkg.ComplexityLimits
 }
 
 type Option func(*options)
+
+// WithComplexityLimits replaces the filter.DefaultLimits a typed filter is checked
+// against when it is passed to Scope; nil turns the check off. Use nil only for a
+// filter the server built itself, such as an In over a long list of its own IDs.
+// A filter.Map is not checked here: filter.ToMap and protofilter.ToMap check it.
+func WithComplexityLimits(limits *filterpkg.ComplexityLimits) Option {
+	return func(o *options) {
+		o.complexityLimits = limits
+	}
+}
 
 // WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
 // This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
@@ -135,6 +146,14 @@ func WithFieldColumnHook(hooks ...func(next FieldColumnFunc) FieldColumnFunc) Op
 //	    },
 //	})).Find(&users)
 //
+// WARNING: Scope only narrows a query by what the filter says, and a nil In or Or
+// says nothing. Alone in its field filter it is refused; next to another operator it
+// is dropped and every row the other conditions allow is returned.
+// Do not express "the rows this caller may see" as an In. Put it in a Where on db
+// before Scope, where GORM writes a nil or an empty list as IN (NULL):
+//
+//	db.Where("id IN ?", allowedIDs).Scopes(gormfilter.Scope(clientFilter)).Find(&users)
+//
 // Options:
 //   - WithDisableBelongsTo: Disables filtering by belongs_to relationships
 //   - WithDisableHasOne: Disables filtering by has_one relationships
@@ -149,7 +168,7 @@ func Scope(filter any, opts ...Option) func(db *gorm.DB) *gorm.DB {
 			return db
 		}
 
-		options := &options{}
+		options := &options{complexityLimits: filterpkg.DefaultLimits}
 		for _, opt := range opts {
 			opt(options)
 		}
@@ -181,16 +200,21 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 	}
 
 	var filterMap map[string]any
-	if _, ok := filter.(map[string]any); ok {
-		filterMap = filter.(map[string]any)
-	} else {
+	switch f := filter.(type) {
+	case filterpkg.Map:
+		filterMap = f
+	case map[string]any:
+		// Keys of a plain map may come straight from a client and name any column.
+		return nil, errors.New("plain map[string]any filter refused: build it with filter.ToMap or protofilter.ToMap, or convert a map whose keys the server built with filter.Map(m)")
+	default:
+		// A typed filter may come straight from a client, so it is limited by default;
+		// WithComplexityLimits(nil) is for one the server built.
 		var err error
-		filterMap, err = filterpkg.ToMap(filter)
+		filterMap, err = filterpkg.ToMap(filter, filterpkg.WithComplexityLimits(opts.complexityLimits))
 		if err != nil {
 			return nil, err
 		}
 	}
-
 	expr, err := buildFilterExpr(stmt, filterMap, opts)
 	if err != nil {
 		return nil, err
@@ -229,9 +253,15 @@ func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *optio
 				if err != nil {
 					return nil, err
 				}
-				if expr != nil {
-					subExprs = append(subExprs, expr)
+				// An item with no condition is true; skipping it would narrow an Or,
+				// and under a Not that widens the result.
+				if expr == nil {
+					return nil, errors.Errorf("%s has an item with no condition", strings.ToUpper(key))
 				}
+				subExprs = append(subExprs, expr)
+			}
+			if key == "Or" && len(subExprs) == 0 {
+				return nil, errors.New("empty OR matches nothing; leave it out to not filter")
 			}
 			if len(subExprs) > 0 {
 				switch {
@@ -255,9 +285,10 @@ func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *optio
 			if err != nil {
 				return nil, err
 			}
-			if expr != nil {
-				exprs = append(exprs, ClauseNot(expr))
+			if expr == nil {
+				return nil, errors.New("NOT has no condition")
 			}
+			exprs = append(exprs, ClauseNot(expr))
 
 		default:
 			filterData, ok := value.(map[string]any)
@@ -477,7 +508,8 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 
 	subQuery := stmt.DB.Session(&gorm.Session{NewDB: true}).Model(relatedModelInstance)
 
-	subQuery, err := addFilter(subQuery, filter, opts)
+	// The nested map was split out of an already-accepted filter, so it is trusted.
+	subQuery, err := addFilter(subQuery, filterpkg.Map(filter), opts)
 	if err != nil {
 		return nil, err
 	}
