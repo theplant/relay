@@ -19,3 +19,18 @@ func TestToMapKeepsBigIntegersExact(t *testing.T) {
 	require.Equal(t, int64(big), id["Eq"])
 	require.Equal(t, []any{int64(big), float64(7)}, id["In"])
 }
+
+// The same holds for an unsigned field above the int64 range, such as a uint64 ID.
+func TestToMapKeepsBigUnsignedIntegersExact(t *testing.T) {
+	type Uint64 struct {
+		Eq *uint64
+		In []uint64
+	}
+	type F struct{ ID *Uint64 }
+	big := uint64(1<<63 + 1)
+	m, err := filter.ToMap(&F{ID: &Uint64{Eq: &big, In: []uint64{big, 7}}})
+	require.NoError(t, err)
+	id := m["ID"].(map[string]any)
+	require.Equal(t, big, id["Eq"])
+	require.Equal(t, []any{big, float64(7)}, id["In"])
+}

@@ -2,6 +2,7 @@ package filter
 
 import (
 	"encoding/json"
+	"strconv"
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
@@ -76,7 +77,8 @@ func ToMap(v any, opts ...ToMapOption) (Map, error) {
 }
 
 // restoreNumbers turns every json.Number back into a float64, as a plain decode gives,
-// except an integer a float64 cannot hold exactly (beyond 2^53), which stays an int64.
+// except an integer a float64 cannot hold exactly (beyond 2^53), which stays an int64,
+// or a uint64 when it is above the int64 range.
 // Without that, an Eq on such an ID would be rounded and match a neighbouring row.
 func restoreNumbers(v any) any {
 	switch val := v.(type) {
@@ -91,6 +93,10 @@ func restoreNumbers(v any) any {
 	case json.Number:
 		if i, err := val.Int64(); err == nil && int64(float64(i)) != i {
 			return i
+		}
+		// Above the int64 range only a uint64 can hold it.
+		if u, err := strconv.ParseUint(val.String(), 10, 64); err == nil && uint64(float64(u)) != u {
+			return u
 		}
 		f, _ := val.Float64()
 		return f
