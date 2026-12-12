@@ -75,10 +75,6 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	if err != nil {
 		return nil, err
 	}
-	// EmitUnpopulated writes every unset field as null or []; the message was checked
-	// above, so drop them before Transform checks the map again.
-	filter.Prune(camelCaseMap)
-
 	// Stage 2: Check complexity (early rejection of overly complex filters)
 	if err := filter.CheckComplexity(camelCaseMap, options.complexityLimits); err != nil {
 		return nil, err
@@ -236,9 +232,10 @@ func hollow(v reflect.Value) bool {
 
 // toRawMap converts a proto message to a camelCase map without any transformations
 func toRawMap[T proto.Message](protoFilter T) (map[string]any, error) {
-	data, err := protojson.MarshalOptions{
-		EmitUnpopulated: true,
-	}.Marshal(protoFilter)
+	// Not EmitUnpopulated: it writes an operator without optional at its zero value,
+	// adding "Eq: ''" or "Gt: 0" that the client never sent. Fields with presence
+	// (optional, oneof, messages) are written whenever they are set, zero or not.
+	data, err := protojson.Marshal(protoFilter)
 	if err != nil {
 		return nil, errors.Wrap(err, "marshal proto to json")
 	}
@@ -247,9 +244,6 @@ func toRawMap[T proto.Message](protoFilter T) (map[string]any, error) {
 	if err := json.Unmarshal(data, &camelCaseMap); err != nil {
 		return nil, errors.Wrap(err, "unmarshal json to map")
 	}
-
-	filter.Prune(camelCaseMap)
-
 	return camelCaseMap, nil
 }
 

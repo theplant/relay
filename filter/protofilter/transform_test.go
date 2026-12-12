@@ -45,7 +45,6 @@ func TestTransformHook(t *testing.T) {
 			{KeyPath: []string{"Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"Name", "Eq"}, KeyType: filter.KeyTypeOperator},
 			{KeyPath: []string{"Name", "Contains"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 		}
 		assert.ElementsMatch(t, expected, recordedInputs)
 	})
@@ -75,7 +74,6 @@ func TestTransformHook(t *testing.T) {
 			{KeyPath: []string{"And"}, KeyType: filter.KeyTypeLogical},
 			{KeyPath: []string{"And", "[0]", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"And", "[0]", "Name", "Eq"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"And", "[0]", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 			{KeyPath: []string{"And", "[1]", "Code"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"And", "[1]", "Code", "In"}, KeyType: filter.KeyTypeOperator},
 		}
@@ -107,7 +105,6 @@ func TestTransformHook(t *testing.T) {
 			{KeyPath: []string{"Or"}, KeyType: filter.KeyTypeLogical},
 			{KeyPath: []string{"Or", "[0]", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"Or", "[0]", "Name", "Contains"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"Or", "[0]", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 			{KeyPath: []string{"Or", "[1]", "Code"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"Or", "[1]", "Code", "Eq"}, KeyType: filter.KeyTypeOperator},
 		}
@@ -132,7 +129,6 @@ func TestTransformHook(t *testing.T) {
 			{KeyPath: []string{"Not"}, KeyType: filter.KeyTypeLogical},
 			{KeyPath: []string{"Not", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"Not", "Name", "Eq"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"Not", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 		}
 		assert.ElementsMatch(t, expected, recordedInputs)
 	})
@@ -173,10 +169,8 @@ func TestTransformHook(t *testing.T) {
 			{KeyPath: []string{"And", "[0]", "Or"}, KeyType: filter.KeyTypeLogical},
 			{KeyPath: []string{"And", "[0]", "Or", "[0]", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"And", "[0]", "Or", "[0]", "Name", "Contains"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"And", "[0]", "Or", "[0]", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 			{KeyPath: []string{"And", "[0]", "Or", "[1]", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"And", "[0]", "Or", "[1]", "Name", "Contains"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"And", "[0]", "Or", "[1]", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 			{KeyPath: []string{"And", "[1]", "Code"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"And", "[1]", "Code", "In"}, KeyType: filter.KeyTypeOperator},
 			{KeyPath: []string{"And", "[1]", "Code", "NotIn"}, KeyType: filter.KeyTypeOperator},
@@ -226,7 +220,6 @@ func TestTransformHook(t *testing.T) {
 			{KeyPath: []string{"Category"}, KeyType: filter.KeyTypeRelationship},
 			{KeyPath: []string{"Category", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"Category", "Name", "Contains"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"Category", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 			{KeyPath: []string{"Category", "Code"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"Category", "Code", "In"}, KeyType: filter.KeyTypeOperator},
 		}
@@ -260,11 +253,9 @@ func TestTransformHook(t *testing.T) {
 			{KeyPath: []string{"And"}, KeyType: filter.KeyTypeLogical},
 			{KeyPath: []string{"And", "[0]", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"And", "[0]", "Name", "Contains"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"And", "[0]", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 			{KeyPath: []string{"And", "[1]", "Category"}, KeyType: filter.KeyTypeRelationship},
 			{KeyPath: []string{"And", "[1]", "Category", "Name"}, KeyType: filter.KeyTypeField},
 			{KeyPath: []string{"And", "[1]", "Category", "Name", "Eq"}, KeyType: filter.KeyTypeOperator},
-			{KeyPath: []string{"And", "[1]", "Category", "Name", "Fold"}, KeyType: filter.KeyTypeModifier},
 		}
 		assert.ElementsMatch(t, expected, recordedInputs)
 	})

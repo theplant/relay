@@ -48,7 +48,7 @@ func TestToMap_EmitUnpopulated(t *testing.T) {
 		filter := &testdatav1.ProductFilter{
 			Name: &testdatav1.ProductFilter_NameFilter{
 				Eq:   lo.ToPtr(""), // Explicitly set to empty string
-				Fold: false,        // Default value
+				Fold: false,        // Default value, left out like any unset scalar
 			},
 		}
 
@@ -57,8 +57,7 @@ func TestToMap_EmitUnpopulated(t *testing.T) {
 
 		expected := `{
   "Name": {
-    "Eq": "",
-    "Fold": false
+    "Eq": ""
   }
 }`
 		assert.JSONEq(t, expected, toJSON(t, result))
@@ -80,8 +79,7 @@ func TestToMap_EmitUnpopulated(t *testing.T) {
 		expected := `{
   "Category": {
     "Name": {
-      "Eq": "Electronics",
-      "Fold": false
+      "Eq": "Electronics"
     }
   }
 }`
@@ -116,8 +114,7 @@ func TestToMap_EmitUnpopulated(t *testing.T) {
     },
     {
       "Name": {
-        "Eq": "Product",
-        "Fold": false
+        "Eq": "Product"
       }
     }
   ]
@@ -212,8 +209,7 @@ func TestSmartPascalCase(t *testing.T) {
     "Eq": "cat-123"
   },
   "Name": {
-    "Eq": "Test Product",
-    "Fold": false
+    "Eq": "Test Product"
   },
   "Status": {
     "Eq": "PUBLISHED"
@@ -297,8 +293,7 @@ func TestSmartPascalCase(t *testing.T) {
 		expected := `{
   "Category": {
     "Name": {
-      "Eq": "Electronics",
-      "Fold": false
+      "Eq": "Electronics"
     }
   }
 }`
