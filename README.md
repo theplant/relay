@@ -305,7 +305,7 @@ db.Scopes(
 
 ### Relationship Filtering
 
-The filter supports filtering by `BelongsTo/HasOne` relationships with multi-level nesting:
+The filter supports filtering by `BelongsTo/HasOne` relationships with multi-level nesting. Only relationships joined on a single column can be filtered; one with a composite key is refused.
 
 ```go
 type CountryFilter struct {
