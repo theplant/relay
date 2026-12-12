@@ -36,6 +36,7 @@ type options struct {
 	disableBelongsTo bool
 	disableHasOne    bool
 	fieldColumnHook  func(next FieldColumnFunc) FieldColumnFunc
+	complexityLimits *filterpkg.ComplexityLimits
 }
 
 type Option func(*options)
@@ -49,6 +50,16 @@ var likeEscaper = strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`)
 
 // globEscaper makes GLOB's wildcards match literally by putting each in brackets.
 var globEscaper = strings.NewReplacer(`*`, `[*]`, `?`, `[?]`, `[`, `[[]`)
+
+// WithComplexityLimits replaces the filter.DefaultLimits a typed filter is checked
+// against when it is passed to Scope; nil turns the check off. Use nil only for a
+// filter the server built itself, such as an In over a long list of its own IDs.
+// A filter.Map is not checked here: filter.ToMap and protofilter.ToMap check it.
+func WithComplexityLimits(limits *filterpkg.ComplexityLimits) Option {
+	return func(o *options) {
+		o.complexityLimits = limits
+	}
+}
 
 func WithDisableBelongsTo() Option {
 	return func(o *options) {
@@ -165,7 +176,7 @@ func Scope(filter any, opts ...Option) func(db *gorm.DB) *gorm.DB {
 			return db
 		}
 
-		options := &options{}
+		options := &options{complexityLimits: filterpkg.DefaultLimits}
 		for _, opt := range opts {
 			opt(options)
 		}
@@ -204,11 +215,10 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 		// Keys of a plain map may come straight from a client and name any column.
 		return nil, errors.New("plain map[string]any filter refused: build it with filter.ToMap or protofilter.ToMap, or convert a map whose keys the server built with filter.Map(m)")
 	default:
-		// No complexity limits here, as before: a server may build a long In or a wide
-		// Or itself. A client's filter is limited where it comes in, by filter.ToMap
-		// or protofilter.ToMap.
+		// A typed filter may come straight from a client, so it is limited by default;
+		// WithComplexityLimits(nil) is for one the server built.
 		var err error
-		filterMap, err = filterpkg.ToMap(filter, filterpkg.WithComplexityLimits(nil))
+		filterMap, err = filterpkg.ToMap(filter, filterpkg.WithComplexityLimits(opts.complexityLimits))
 		if err != nil {
 			return nil, err
 		}

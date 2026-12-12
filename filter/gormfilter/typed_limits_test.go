@@ -12,14 +12,16 @@ import (
 	"github.com/theplant/relay/filter/gormfilter"
 )
 
-// Scope takes a typed filter the way it did before: a server that builds a long In or
-// a wide Or itself must not hit the client-facing complexity limits. Callers that pass
-// a client's filter check it with filter.ToMap first.
-func TestScopeDoesNotLimitATypedFilter(t *testing.T) {
+// A typed filter passed to Scope is checked against filter.DefaultLimits, since it may
+// come straight from a client. A server that builds a long In itself says so.
+func TestScopeLimitsATypedFilterUnlessTold(t *testing.T) {
 	dry := db.Session(&gorm.Session{DryRun: true})
 	ids := lo.Times(150, func(i int) string { return fmt.Sprint(i) })
-	require.NoError(t, dry.Scopes(gormfilter.Scope(&LikeCodeFilter{Code: &filter.String{In: ids}})).Find(&[]*LikeCode{}).Error)
+	f := &LikeCodeFilter{Code: &filter.String{In: ids}}
 
-	_, err := filter.ToMap(&LikeCodeFilter{Code: &filter.String{In: ids}})
+	err := dry.Scopes(gormfilter.Scope(f)).Find(&[]*LikeCode{}).Error
 	require.ErrorContains(t, err, "exceeds limit 100")
+
+	err = dry.Scopes(gormfilter.Scope(f, gormfilter.WithComplexityLimits(nil))).Find(&[]*LikeCode{}).Error
+	require.NoError(t, err)
 }
