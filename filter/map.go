@@ -41,6 +41,11 @@ func WithComplexityLimits(limits *ComplexityLimits) ToMapOption {
 
 // ToMap converts a filter to a Map. A typed filter usually comes straight from a
 // client, so it is checked against DefaultLimits unless WithComplexityLimits says otherwise.
+//
+// WARNING: an empty, non-nil In or Or is refused, and so is a field filter that is
+// set but has no operator, which is what {In: nil} alone amounts to. A nil In or Or
+// next to another operator is dropped, exactly like one that was never set. A
+// restriction the server must enforce belongs in a Where on the db, not in v.
 func ToMap(v any, opts ...ToMapOption) (Map, error) {
 	if v == nil {
 		return nil, nil
@@ -95,6 +100,12 @@ func restoreNumbers(v any) any {
 // matches nothing, but pruning would drop it and the filter would then match every
 // row: a server that builds In from the IDs a caller may see would return the whole
 // table to a caller who may see none. A nil list still means "not set".
+//
+// It also refuses a nested filter that is set but holds no condition, which is what a
+// field filter built around a nil In looks like: {ID: &filter.Int{In: nil}} is an ID
+// filter with nothing in it, not the absence of one. Pruning would drop it too.
+// An empty item of And or Or is left to pruning: it is true, and dropping it from
+// an And changes nothing, from an Or only narrows.
 func rejectEmptyLists(v any, path string) error {
 	switch val := v.(type) {
 	case map[string]any:
@@ -105,6 +116,9 @@ func rejectEmptyLists(v any, path string) error {
 			}
 			if list, ok := item.([]any); ok && len(list) == 0 && (k == "In" || k == "Or") {
 				return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
+			}
+			if hollow(item) {
+				return errors.Errorf("field %q filter has no operators specified; leave it nil to not filter", p)
 			}
 			if err := rejectEmptyLists(item, p); err != nil {
 				return err
@@ -118,6 +132,21 @@ func rejectEmptyLists(v any, path string) error {
 		}
 	}
 	return nil
+}
+
+// hollow reports whether v is a filter map with no condition in it. Fold alone is a
+// modifier, not a condition.
+func hollow(v any) bool {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
+	}
+	for k, item := range m {
+		if item != nil && k != "Fold" {
+			return false
+		}
+	}
+	return true
 }
 
 // Prune recursively removes nil values, empty slices, and empty nested maps.

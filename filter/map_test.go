@@ -70,3 +70,30 @@ func TestToMapRefusesEmptyInAndOr(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, m)
 }
+
+// A nil In is no condition, so a field filter built around nothing else is an empty
+// shell. Dropping the shell would match every row; the caller meant "none of these".
+func TestToMapRefusesAFieldFilterWithNoCondition(t *testing.T) {
+	type F struct {
+		ID   *filter.Int
+		Name *filter.String
+		Or   []*F
+	}
+	var ids []int
+	_, err := filter.ToMap(&F{ID: &filter.Int{In: ids}})
+	require.ErrorContains(t, err, `field "ID" filter has no operators specified`)
+
+	_, err = filter.ToMap(&F{Name: &filter.String{Fold: true}})
+	require.ErrorContains(t, err, `field "Name" filter has no operators specified`)
+
+	_, err = filter.ToMap(&F{Or: []*F{{ID: &filter.Int{In: ids}}}})
+	require.ErrorContains(t, err, `field "Or.ID" filter has no operators specified`)
+
+	m, err := filter.ToMap(&F{})
+	require.NoError(t, err)
+	require.Empty(t, m)
+
+	m, err = filter.ToMap(&F{ID: &filter.Int{In: ids, Gt: lo.ToPtr(1)}})
+	require.NoError(t, err)
+	require.Equal(t, filter.Map{"ID": map[string]any{"Gt": float64(1)}}, m)
+}

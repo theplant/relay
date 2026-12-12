@@ -4,6 +4,14 @@ import (
 	"time"
 )
 
+// WARNING for every type in this file: a nil In is not "none of these". It is the
+// same value as an In nobody set. As the only operator of its field filter it is
+// refused, because the field filter then has no operators; next to another operator
+// it is dropped silently and the query is not narrowed by it. An empty, non-nil In
+// is always refused. Never build In from "the IDs this caller may see": put that
+// restriction in a Where on the db, where GORM writes a nil or an empty list as
+// IN (NULL) and matches nothing.
+
 // String provides filtering operations for string fields.
 // All comparison operations can be case-insensitive when Fold is set to true.
 type String struct {

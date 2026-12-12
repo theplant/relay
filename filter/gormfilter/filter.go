@@ -143,6 +143,14 @@ func WithFieldColumnHook(hooks ...func(next FieldColumnFunc) FieldColumnFunc) Op
 //	    },
 //	})).Find(&users)
 //
+// WARNING: Scope only narrows a query by what the filter says, and a nil In or Or
+// says nothing. Alone in its field filter it is refused; next to another operator it
+// is dropped and every row the other conditions allow is returned.
+// Do not express "the rows this caller may see" as an In. Put it in a Where on db
+// before Scope, where GORM writes a nil or an empty list as IN (NULL):
+//
+//	db.Where("id IN ?", allowedIDs).Scopes(gormfilter.Scope(clientFilter)).Find(&users)
+//
 // Options:
 //   - WithDisableBelongsTo: Disables filtering by belongs_to relationships
 //   - WithDisableHasOne: Disables filtering by has_one relationships

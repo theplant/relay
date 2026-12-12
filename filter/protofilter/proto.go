@@ -43,6 +43,13 @@ func WithComplexityLimits(limits *filter.ComplexityLimits) ToMapOption {
 // ToMap converts a proto filter message to a map with proper transformations.
 // It applies default transformations (enum conversion, capitalization) and any custom transforms.
 // By default, complexity is checked against filter.DefaultLimits.
+//
+// WARNING: Protobuf encodes an empty repeated field and an unset one identically, so
+// an empty In or Or sent over the wire is nil here and cannot be told from "not set".
+// What still arrives is the message around it: a field filter that is set but has no
+// operator is refused instead of dropped, so "id: {in: []}" is an error. A nil In
+// next to another operator of the same field is dropped silently. A restriction the
+// server must enforce belongs in a Where on the db, not in the filter.
 func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, error) {
 	if lo.IsNil(protoFilter) {
 		return nil, nil
@@ -89,6 +96,11 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 // cannot carry one over the wire, so this only sees messages built in-process,
 // where an empty list means "none of these" and dropping it would match everything.
 // A nil list is indistinguishable from an unset one and still means "no filter".
+//
+// It also refuses a nested message that is set but holds no condition. That is how an
+// empty In does arrive over the wire: the list is gone, but the field filter around it
+// is still there, and "an ID filter with nothing in it" is not "no ID filter".
+// An empty item of And or Or is left to pruning, which can only narrow the result.
 func rejectEmptyLists(v reflect.Value, path string) error {
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
@@ -110,6 +122,9 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			p = path + "." + sf.Name
 		}
 		if f.Kind() != reflect.Slice {
+			if hollow(f) {
+				return errors.Errorf("field %q filter has no operators specified; leave it unset to not filter", p)
+			}
 			if err := rejectEmptyLists(f, p); err != nil {
 				return err
 			}
@@ -125,6 +140,20 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 		}
 	}
 	return nil
+}
+
+// hollow reports whether v is a message that is set but has every field unset.
+func hollow(v reflect.Value) bool {
+	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
+		return false
+	}
+	v = v.Elem()
+	for i := range v.NumField() {
+		if v.Type().Field(i).IsExported() && !v.Field(i).IsZero() {
+			return false
+		}
+	}
+	return true
 }
 
 // toRawMap converts a proto message to a camelCase map without any transformations
