@@ -13,7 +13,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/theplant/relay/filter"
 	"github.com/theplant/relay/protorelay"
@@ -265,12 +265,11 @@ type typeCacheKey struct {
 }
 
 type typeInfo struct {
-	fieldType  reflect.Type
-	isEnum     bool
-	isSlice    bool
-	elemType   reflect.Type
-	elemIsEnum bool
-	isBytes    bool
+	// enum is the field's enum type, from its descriptor rather than the global
+	// registry, which has no enums of descriptors loaded at run time.
+	enum    protoreflect.EnumType
+	isList  bool
+	isBytes bool
 }
 
 func getTypeInfoCache() *lru.Cache[typeCacheKey, *typeInfo] {
@@ -313,23 +312,6 @@ func findField(md protoreflect.MessageDescriptor, segments filter.KeyPath) proto
 	return fd
 }
 
-// fieldGoType returns the Go type of an enum field, or of a list of enums, and nil
-// otherwise.
-func fieldGoType(fd protoreflect.FieldDescriptor) reflect.Type {
-	if fd == nil || fd.Enum() == nil {
-		return nil
-	}
-	et, err := protoregistry.GlobalTypes.FindEnumByName(fd.Enum().FullName())
-	if err != nil {
-		return nil
-	}
-	t := reflect.TypeOf(et.New(0))
-	if fd.IsList() {
-		return reflect.SliceOf(t)
-	}
-	return t
-}
-
 func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *typeInfo {
 	if model == nil || keyPath == "" {
 		return nil
@@ -346,19 +328,12 @@ func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *
 	}
 
 	fd := findField(model.ProtoReflect().Descriptor(), segments)
-	info := &typeInfo{
-		fieldType: fieldGoType(fd),
-		isBytes:   fd != nil && fd.Kind() == protoreflect.BytesKind,
-	}
-
-	if info.fieldType != nil {
-		info.isSlice = info.fieldType.Kind() == reflect.Slice
-
-		if info.isSlice {
-			info.elemType = info.fieldType.Elem()
-			info.elemIsEnum = isEnumType(info.elemType)
-		} else {
-			info.isEnum = isEnumType(info.fieldType)
+	info := &typeInfo{}
+	if fd != nil {
+		info.isList = fd.IsList()
+		info.isBytes = fd.Kind() == protoreflect.BytesKind
+		if fd.Enum() != nil {
+			info.enum = dynamicpb.NewEnumType(fd.Enum())
 		}
 	}
 
@@ -385,29 +360,29 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 			}
 			return &filter.TransformOutput{Key: outputKey, Value: converted}, nil
 		}
-		if info == nil || info.fieldType == nil {
+		if info == nil || info.enum == nil {
 			return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 		}
 
 		// The value is converted from the enum name already in the map. Reading it back
 		// from the message by key path would be wrong: empty items are pruned from And
 		// and Or, so an index in the map can point at a different item of the message.
-		if info.isEnum {
-			converted, err := enumFromName(info.fieldType, outputValue)
+		if !info.isList {
+			converted, err := enumFromName(info.enum, outputValue)
 			if err != nil {
 				return nil, errors.Wrapf(err, "field %s", keyPath)
 			}
 			outputValue = converted
 		}
 
-		if info.isSlice && info.elemIsEnum {
+		if info.isList {
 			names, ok := outputValue.([]any)
 			if !ok {
 				return nil, errors.Errorf("field %s: expected a list of enum values, got %T", keyPath, outputValue)
 			}
 			converted := make([]any, 0, len(names))
 			for i, name := range names {
-				c, err := enumFromName(info.elemType, name)
+				c, err := enumFromName(info.enum, name)
 				if err != nil {
 					return nil, errors.Wrapf(err, "field %s index %d", keyPath, i)
 				}
@@ -443,30 +418,15 @@ func decodeBytes(v any) (any, error) {
 
 // enumFromName converts an enum name as protojson writes it (PRODUCT_STATUS_DRAFT)
 // to the value without the type prefix (DRAFT).
-func enumFromName(enumType reflect.Type, v any) (string, error) {
+func enumFromName(enumType protoreflect.EnumType, v any) (string, error) {
 	name, ok := v.(string)
 	if !ok {
 		// protojson writes a number for a value the enum does not define.
 		return "", errors.Errorf("invalid enum value %v", v)
 	}
-	if enumType.Kind() == reflect.Pointer {
-		enumType = enumType.Elem()
-	}
-	zero, ok := reflect.Zero(enumType).Interface().(protoreflect.Enum)
-	if !ok {
-		return "", errors.Errorf("%s is not a proto enum", enumType)
-	}
-	value := zero.Descriptor().Values().ByName(protoreflect.Name(name))
+	value := enumType.Descriptor().Values().ByName(protoreflect.Name(name))
 	if value == nil {
 		return "", errors.Errorf("invalid enum value %s", name)
 	}
-	return protorelay.ParseEnum(zero.Type().New(value.Number()))
-}
-
-func isEnumType(t reflect.Type) bool {
-	if t == nil {
-		return false
-	}
-	enumType := reflect.TypeOf((*protoreflect.Enum)(nil)).Elem()
-	return t.Implements(enumType)
+	return protorelay.ParseEnum(enumType.New(value.Number()))
 }
