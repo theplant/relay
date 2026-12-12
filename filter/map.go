@@ -1,6 +1,8 @@
 package filter
 
 import (
+	"encoding/json"
+
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
 )
@@ -14,6 +16,8 @@ var jsoniterForFilter = jsoniter.Config{
 	SortMapKeys:            true,
 	ValidateJsonRawMessage: true,
 	TagKey:                 TagKey,
+	// Numbers decode as json.Number so integers above 2^53 survive; see restoreNumbers.
+	UseNumber: true,
 }.Froze()
 
 // Map is a filter map whose keys were produced by server code: ToMap from a typed
@@ -53,11 +57,67 @@ func ToMap(v any, opts ...ToMapOption) (Map, error) {
 	if err := jsoniterForFilter.Unmarshal(data, &filterMap); err != nil {
 		return nil, errors.Wrap(err, "unmarshal filter to map")
 	}
+	restoreNumbers(filterMap)
+	if err := rejectEmptyLists(filterMap, ""); err != nil {
+		return nil, err
+	}
 	prune(filterMap)
 	if err := CheckComplexity(filterMap, options.complexityLimits); err != nil {
 		return nil, err
 	}
 	return Map(filterMap), nil
+}
+
+// restoreNumbers turns every json.Number back into a float64, as a plain decode gives,
+// except an integer a float64 cannot hold exactly (beyond 2^53), which stays an int64.
+// Without that, an Eq on such an ID would be rounded and match a neighbouring row.
+func restoreNumbers(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, item := range val {
+			val[k] = restoreNumbers(item)
+		}
+	case []any:
+		for i, item := range val {
+			val[i] = restoreNumbers(item)
+		}
+	case json.Number:
+		if i, err := val.Int64(); err == nil && int64(float64(i)) != i {
+			return i
+		}
+		f, _ := val.Float64()
+		return f
+	}
+	return v
+}
+
+// rejectEmptyLists refuses an In or Or that is an empty, non-nil list. Such a list
+// matches nothing, but pruning would drop it and the filter would then match every
+// row: a server that builds In from the IDs a caller may see would return the whole
+// table to a caller who may see none. A nil list still means "not set".
+func rejectEmptyLists(v any, path string) error {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, item := range val {
+			p := k
+			if path != "" {
+				p = path + "." + k
+			}
+			if list, ok := item.([]any); ok && len(list) == 0 && (k == "In" || k == "Or") {
+				return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
+			}
+			if err := rejectEmptyLists(item, p); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range val {
+			if err := rejectEmptyLists(item, path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Prune recursively removes nil values, empty slices, and empty nested maps.

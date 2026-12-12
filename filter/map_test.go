@@ -41,3 +41,32 @@ func TestNeqIsAnOperator(t *testing.T) {
 	_, err := filter.ToMap(&itemFilter{Name: &filter.String{Neq: lo.ToPtr("x")}})
 	require.NoError(t, err)
 }
+
+// A float64 holds integers exactly only up to 2^53. Beyond that an Eq on an ID
+// would be rounded and match a neighbouring row.
+func TestToMapKeepsBigIntegersExact(t *testing.T) {
+	type F struct{ ID *filter.Int }
+	big := 1<<53 + 1
+	m, err := filter.ToMap(&F{ID: &filter.Int{Eq: &big, In: []int{big, 7}}})
+	require.NoError(t, err)
+	id := m["ID"].(map[string]any)
+	require.Equal(t, int64(big), id["Eq"])
+	require.Equal(t, []any{int64(big), float64(7)}, id["In"])
+}
+
+// An empty In or Or matches nothing. Dropping it, as pruning would, turns a
+// filter built from "the IDs this caller may see" into no filter at all.
+func TestToMapRefusesEmptyInAndOr(t *testing.T) {
+	type F struct {
+		ID *filter.Int
+		Or []*F
+	}
+	_, err := filter.ToMap(&F{ID: &filter.Int{In: []int{}}})
+	require.ErrorContains(t, err, "filter ID.In is an empty list")
+	_, err = filter.ToMap(&F{Or: []*F{}})
+	require.ErrorContains(t, err, "filter Or is an empty list")
+
+	m, err := filter.ToMap(&F{ID: &filter.Int{In: nil, NotIn: []int{}}, Or: nil})
+	require.NoError(t, err)
+	require.Empty(t, m)
+}

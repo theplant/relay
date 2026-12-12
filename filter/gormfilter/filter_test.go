@@ -1174,11 +1174,11 @@ func TestAdditionalOperators(t *testing.T) {
 			wantVars: nil,
 		},
 		{
-			name: "empty Or array",
+			name: "empty Or array is an error, tested in the filter package",
 			filter: &UserFilter{
 				Or: []*UserFilter{},
 			},
-			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."deleted_at" IS NULL`,
+			wantSQL:  "",
 			wantVars: nil,
 		},
 		{

@@ -55,6 +55,10 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 		opt(options)
 	}
 
+	if err := rejectEmptyLists(reflect.ValueOf(protoFilter), ""); err != nil {
+		return nil, err
+	}
+
 	// Stage 1: Convert proto message to camelCase map (no transformations)
 	camelCaseMap, err := toRawMap(protoFilter)
 	if err != nil {
@@ -79,6 +83,48 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	}
 
 	return filter.Transform(pascalCaseMap, transform)
+}
+
+// rejectEmptyLists refuses an In or Or that is set to an empty list. A message
+// cannot carry one over the wire, so this only sees messages built in-process,
+// where an empty list means "none of these" and dropping it would match everything.
+// A nil list is indistinguishable from an unset one and still means "no filter".
+func rejectEmptyLists(v reflect.Value, path string) error {
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return nil
+	}
+	for i := range v.NumField() {
+		sf := v.Type().Field(i)
+		if !sf.IsExported() {
+			continue
+		}
+		f := v.Field(i)
+		p := sf.Name
+		if path != "" {
+			p = path + "." + sf.Name
+		}
+		if f.Kind() != reflect.Slice {
+			if err := rejectEmptyLists(f, p); err != nil {
+				return err
+			}
+			continue
+		}
+		if (sf.Name == "In" || sf.Name == "Or") && !f.IsNil() && f.Len() == 0 {
+			return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
+		}
+		for j := range f.Len() {
+			if err := rejectEmptyLists(f.Index(j), p); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // toRawMap converts a proto message to a camelCase map without any transformations
@@ -187,58 +233,57 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 			return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 		}
 
+		// The value is converted from the enum name already in the map. Reading it back
+		// from the message by key path would be wrong: empty items are pruned from And
+		// and Or, so an index in the map can point at a different item of the message.
 		if info.isEnum {
-			fieldValue, err := reflectutils.Get(model, keyPath)
+			converted, err := enumFromName(info.fieldType, outputValue)
 			if err != nil {
-				return nil, errors.Wrapf(err, "get field value for %s", keyPath)
+				return nil, errors.Wrapf(err, "field %s", keyPath)
 			}
-			if !lo.IsNil(fieldValue) {
-				if protoEnum, ok := fieldValue.(protoreflect.Enum); ok {
-					converted, err := protorelay.ParseEnum(protoEnum)
-					if err != nil {
-						return nil, err
-					}
-					outputValue = converted
-				}
-			}
+			outputValue = converted
 		}
 
 		if info.isSlice && info.elemIsEnum {
-			fieldValue, err := reflectutils.Get(model, keyPath)
-			if err != nil {
-				return nil, errors.Wrapf(err, "get field value for %s", keyPath)
+			names, ok := outputValue.([]any)
+			if !ok {
+				return nil, errors.Errorf("field %s: expected a list of enum values, got %T", keyPath, outputValue)
 			}
-			if !lo.IsNil(fieldValue) {
-				sliceVal := reflect.ValueOf(fieldValue)
-				if sliceVal.IsValid() && sliceVal.Len() > 0 {
-					converted, err := convertProtoEnumSlice(sliceVal)
-					if err != nil {
-						return nil, err
-					}
-					outputValue = converted
+			converted := make([]any, 0, len(names))
+			for i, name := range names {
+				c, err := enumFromName(info.elemType, name)
+				if err != nil {
+					return nil, errors.Wrapf(err, "field %s index %d", keyPath, i)
 				}
+				converted = append(converted, c)
 			}
+			outputValue = converted
 		}
 
 		return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 	}
 }
 
-func convertProtoEnumSlice(sliceValue reflect.Value) ([]any, error) {
-	result := make([]any, 0, sliceValue.Len())
-	for i := 0; i < sliceValue.Len(); i++ {
-		elemValue := sliceValue.Index(i).Interface()
-		protoEnum, ok := elemValue.(protoreflect.Enum)
-		if !ok {
-			return nil, errors.Errorf("index %d: expected enum value, got %T", i, elemValue)
-		}
-		converted, err := protorelay.ParseEnum(protoEnum)
-		if err != nil {
-			return nil, errors.Wrapf(err, "index %d", i)
-		}
-		result = append(result, converted)
+// enumFromName converts an enum name as protojson writes it (PRODUCT_STATUS_DRAFT)
+// to the value without the type prefix (DRAFT).
+func enumFromName(enumType reflect.Type, v any) (string, error) {
+	name, ok := v.(string)
+	if !ok {
+		// protojson writes a number for a value the enum does not define.
+		return "", errors.Errorf("invalid enum value %v", v)
 	}
-	return result, nil
+	if enumType.Kind() == reflect.Pointer {
+		enumType = enumType.Elem()
+	}
+	zero, ok := reflect.Zero(enumType).Interface().(protoreflect.Enum)
+	if !ok {
+		return "", errors.Errorf("%s is not a proto enum", enumType)
+	}
+	value := zero.Descriptor().Values().ByName(protoreflect.Name(name))
+	if value == nil {
+		return "", errors.Errorf("invalid enum value %s", name)
+	}
+	return protorelay.ParseEnum(zero.Type().New(value.Number()))
 }
 
 func isEnumType(t reflect.Type) bool {
