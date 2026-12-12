@@ -2,6 +2,10 @@ package cursor
 
 import (
 	"context"
+	"database/sql/driver"
+	"encoding/json"
+	"reflect"
+	"strconv"
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
@@ -84,6 +88,8 @@ var jsoniterForKeyset = jsoniter.Config{
 	SortMapKeys:            true,
 	ValidateJsonRawMessage: true,
 	TagKey:                 KeysetTagKey,
+	// Numbers decode as json.Number so IDs above 2^53 survive the round trip.
+	UseNumber: true,
 }.Froze()
 
 func JSONMarshal(v any) ([]byte, error) {
@@ -125,6 +131,9 @@ func EncodeKeysetCursor(node any, keys []string) (string, error) {
 			delete(m, k)
 		}
 	}
+	if err := useValuerValues(node, m); err != nil {
+		return "", err
+	}
 
 	b, err = JSONMarshal(m)
 	if err != nil {
@@ -146,6 +155,26 @@ func DecodeKeysetCursor(cursor string, keys []string) (map[string]any, error) {
 	for _, k := range keys {
 		if _, ok := m[k]; !ok {
 			return nil, errors.Errorf("required key %q not found in cursor", k)
+		}
+	}
+	for k, v := range m {
+		switch v.(type) {
+		case []any, map[string]any:
+			// An order-by field holds a single value; anything else would only fail in the database.
+			return nil, errors.Errorf("invalid cursor: key %q must hold a single value", k)
+		}
+		n, ok := v.(json.Number)
+		if !ok {
+			continue
+		}
+		if i, err := n.Int64(); err == nil {
+			m[k] = i
+		} else if u, err := strconv.ParseUint(n.String(), 10, 64); err == nil {
+			m[k] = u
+		} else if f, err := n.Float64(); err == nil {
+			m[k] = f
+		} else {
+			return nil, errors.Wrapf(err, "invalid number for key %q in cursor", k)
 		}
 	}
 	return m, nil
@@ -170,4 +199,48 @@ func decodeKeysetCursors(after, before *string, keys []string) (afterKeyset, bef
 		beforeKeyset = &m
 	}
 	return afterKeyset, beforeKeyset, nil
+}
+
+// useValuerValues replaces a key that marshalled as an object with the field's
+// driver.Value, when the field is a driver.Valuer such as sql.NullString. A cursor
+// value must be a single value that SQL can compare; the Value is that, or nil for NULL.
+func useValuerValues(node any, m map[string]any) error {
+	v := reflect.ValueOf(node)
+	// A finder node wraps the relay node; the fields are on the relay node.
+	if mt := v.MethodByName("RelayNode"); mt.IsValid() && mt.Type().NumIn() == 0 && mt.Type().NumOut() == 1 {
+		v = mt.Call(nil)[0]
+	}
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return nil
+	}
+	for k, val := range m {
+		if _, isObject := val.(map[string]any); !isObject {
+			continue
+		}
+		f := v.FieldByName(k)
+		if !f.IsValid() || !f.CanInterface() {
+			continue
+		}
+		valuer, ok := f.Interface().(driver.Valuer)
+		if !ok {
+			// Value may have a pointer receiver.
+			ptr := reflect.New(f.Type())
+			ptr.Elem().Set(f)
+			if valuer, ok = ptr.Interface().(driver.Valuer); !ok {
+				continue
+			}
+		}
+		dv, err := valuer.Value()
+		if err != nil {
+			return errors.Wrapf(err, "failed to get the value of key %q when encoding cursor", k)
+		}
+		m[k] = dv
+	}
+	return nil
 }
