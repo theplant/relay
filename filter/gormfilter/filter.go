@@ -452,6 +452,11 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 		return nil, errors.Errorf("no references found for %s relationship %q", rel.Type, rel.Name)
 	}
 
+	if len(rel.References) > 1 {
+		// Matching on the first column alone would pair rows that differ in the others.
+		return nil, errors.Errorf("%s relationship %q joins on %d columns; only single-column relationships can be filtered", rel.Type, rel.Name, len(rel.References))
+	}
+
 	foreignKey := rel.References[0].ForeignKey
 	if foreignKey == nil {
 		return nil, errors.Errorf("foreign key not found for %s relationship %q", rel.Type, rel.Name)
