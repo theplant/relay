@@ -264,8 +264,9 @@ var (
 )
 
 type typeCacheKey struct {
-	modelType reflect.Type
-	keyPath   string
+	// The descriptor's full name, not the Go type: every dynamicpb message shares one.
+	message protoreflect.FullName
+	keyPath string
 }
 
 type typeInfo struct {
@@ -328,14 +329,14 @@ func fieldGoType(md protoreflect.MessageDescriptor, segments filter.KeyPath) ref
 	return t
 }
 
-func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string, segments filter.KeyPath) *typeInfo {
+func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *typeInfo {
 	if model == nil || keyPath == "" {
 		return nil
 	}
 
 	key := typeCacheKey{
-		modelType: modelType,
-		keyPath:   keyPath,
+		message: model.ProtoReflect().Descriptor().FullName(),
+		keyPath: keyPath,
 	}
 
 	cache := getTypeInfoCache()
@@ -362,11 +363,6 @@ func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string, se
 }
 
 func buildDefaultTransform(model proto.Message) filter.TransformFunc {
-	var modelType reflect.Type
-	if model != nil {
-		modelType = reflect.TypeOf(model)
-	}
-
 	return func(input *filter.TransformInput) (*filter.TransformOutput, error) {
 		outputKey := input.KeyPath.Last()
 		outputValue := input.Value
@@ -376,7 +372,7 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 		}
 
 		keyPath := input.KeyPath.String()
-		info := getTypeInfo(modelType, model, keyPath, input.KeyPath)
+		info := getTypeInfo(model, keyPath, input.KeyPath)
 		if info == nil || info.fieldType == nil {
 			return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 		}
