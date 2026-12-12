@@ -19,7 +19,7 @@ func TestToMapConvertsAnEnumInsideAOneof(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, map[string]any{
 		"And": []any{map[string]any{"Status": map[string]any{"Eq": "A"}}},
-	}, m)
+	}, map[string]any(m))
 }
 
 // Every dynamicpb message has the same Go type, so enum types must be cached per
@@ -29,11 +29,11 @@ func TestToMapConvertsEnumsOfDifferentDynamicMessages(t *testing.T) {
 	require.NoError(t, protojson.Unmarshal([]byte(`{"status":{"eq":"PRODUCT_STATUS_DRAFT"}}`), product))
 	m, err := protofilter.ToMap(product)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"Status": map[string]any{"Eq": "DRAFT"}}, m)
+	assert.Equal(t, map[string]any{"Status": map[string]any{"Eq": "DRAFT"}}, map[string]any(m))
 
 	oneof := dynamicpb.NewMessage((&testdatav1.OneofFilter{}).ProtoReflect().Descriptor())
 	require.NoError(t, protojson.Unmarshal([]byte(`{"status":{"eq":"ONEOF_STATUS_A"}}`), oneof))
 	m, err = protofilter.ToMap(oneof)
 	require.NoError(t, err)
-	assert.Equal(t, map[string]any{"Status": map[string]any{"Eq": "A"}}, m)
+	assert.Equal(t, map[string]any{"Status": map[string]any{"Eq": "A"}}, map[string]any(m))
 }
