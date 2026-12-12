@@ -278,6 +278,18 @@ Typed filters are checked against `filter.DefaultLimits` (depth, field count, lo
 
 Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
 
+An `In` or `Or` that is an empty, non-nil list is an error, in a typed filter and in a proto filter built in-process alike: it matches nothing, and dropping it would turn a filter built from "the IDs this caller may see" into no filter at all. Leave the list nil to not filter. A nil list and a list decoded from the wire cannot be told apart from an unset one, so both still mean "no filter": a condition the server must enforce belongs in a `Where` on the `db` you pass in, where an empty list matches nothing, not in the filter.
+
+The `*gorm.DB` you hand to relay must not end in a top-level `Or`. GORM writes `Where(a).Or(b)` followed by more conditions as `a OR b AND ...`, so the filter and the cursor would only apply to `b`. Group it instead: `db.Where(db.Where(a).Or(b))`.
+
+### NULL Handling
+
+Operators follow SQL: a comparison with a NULL column is neither true nor false, so `Neq`, `NotIn` and a `Not` around a comparison all leave rows with a NULL in that column out. Use `IsNull` to select them.
+
+A relationship filter is different: it means "a related row exists and matches", which is always true or false. `Not: {Company: {...}}` therefore includes rows that have no company.
+
+Keyset pagination can order by a nullable column. NULL rows come where the database puts them (after every value on PostgreSQL, before every value on MySQL and SQLite). Only a field whose Go type can hold NULL (a pointer, `sql.NullString` and the like) and that is not tagged `not null` gets the extra `OR column IS NULL` in its cursor condition; a plain `string` or `time.Time` field keeps a bare comparison.
+
 ### Database Support
 
 relay is tested against PostgreSQL. `Contains`, `StartsWith` and `EndsWith` behave the same on PostgreSQL, MySQL and SQLite: they match literally, and are case-sensitive unless `Fold` is set. On SQLite they use `GLOB` and on MySQL a binary comparison, because both databases' `LIKE` ignores case by default.
@@ -319,7 +331,7 @@ db.Scopes(
 
 ### Relationship Filtering
 
-The filter supports filtering by `BelongsTo/HasOne` relationships with multi-level nesting:
+The filter supports filtering by `BelongsTo/HasOne` relationships with multi-level nesting. Only relationships joined on a single column can be filtered; one with a composite key is refused.
 
 ```go
 type CountryFilter struct {
