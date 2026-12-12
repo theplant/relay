@@ -437,7 +437,8 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 			if fold {
 				str = strings.ToLower(str)
 			}
-			expr = patternMatchExpr(stmt.DB.Dialector.Name(), column, op, str, fold)
+			// stmt.Name() is the dialector's name (postgres, mysql, sqlite, ...).
+			expr = patternMatchExpr(stmt.Name(), column, op, str, fold)
 
 		default:
 			return nil, errors.Errorf("unknown operator %s for field %q", op, fieldName)
