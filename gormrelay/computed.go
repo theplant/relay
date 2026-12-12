@@ -184,6 +184,10 @@ func NewComputedScanner[T any](db *gorm.DB) (*ComputedScanner[T], error) {
 		}, nil
 	}
 
+	if !modelType.AssignableTo(genericType) {
+		return nil, errors.Errorf("db.Model type %s does not match the paginated type %s", modelType, genericType)
+	}
+
 	sliceType := reflect.SliceOf(modelType)
 	nodesVal := reflect.New(sliceType).Elem()
 
