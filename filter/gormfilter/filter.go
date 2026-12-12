@@ -482,6 +482,11 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 		return nil, errors.Errorf("no references found for %s relationship %q", rel.Type, rel.Name)
 	}
 
+	if len(rel.References) > 1 {
+		// Matching on the first column alone would pair rows that differ in the others.
+		return nil, errors.Errorf("%s relationship %q joins on %d columns; only single-column relationships can be filtered", rel.Type, rel.Name, len(rel.References))
+	}
+
 	foreignKey := rel.References[0].ForeignKey
 	if foreignKey == nil {
 		return nil, errors.Errorf("foreign key not found for %s relationship %q", rel.Type, rel.Name)
@@ -513,19 +518,28 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 	subQuery.Statement.Dialector = &questionMarkDialector{Dialector: originalDialector}
 
 	var localColumn, subQueryColumn clause.Column
+	var localField, subQueryField *schema.Field
 
 	switch rel.Type {
 	case schema.BelongsTo:
 		// BelongsTo: foreign key is in current table, primary key is in related table
 		// Query: current_table.foreign_key IN (SELECT related_table.primary_key WHERE ...)
-		localColumn = clause.Column{Table: stmt.Table, Name: foreignKey.DBName}
-		subQueryColumn = clause.Column{Table: clause.CurrentTable, Name: referencedKey.DBName}
+		localField, subQueryField = foreignKey, referencedKey
 
 	case schema.HasOne:
 		// HasOne: primary key is in current table, foreign key is in related table
 		// Query: current_table.primary_key IN (SELECT related_table.foreign_key WHERE ...)
-		localColumn = clause.Column{Table: stmt.Table, Name: referencedKey.DBName}
-		subQueryColumn = clause.Column{Table: clause.CurrentTable, Name: foreignKey.DBName}
+		localField, subQueryField = referencedKey, foreignKey
+	}
+	localColumn = clause.Column{Table: stmt.Table, Name: localField.DBName}
+	subQueryColumn = clause.Column{Table: clause.CurrentTable, Name: subQueryField.DBName}
+
+	// A relationship filter means "a related row exists and matches", so it must be
+	// plainly true or false. A NULL on either side of IN makes it unknown instead:
+	// one NULL in the subquery empties every NOT IN, and a NULL local key drops the
+	// row from any NOT around the filter.
+	if !neverNull(subQueryField) {
+		subQuery = subQuery.Where(clause.Neq{Column: subQueryColumn, Value: nil})
 	}
 
 	dryRunStmt := subQuery.
@@ -538,8 +552,13 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 			SQL:  dryRunStmt.SQL.String(),
 			Vars: dryRunStmt.Vars,
 		},
-		LocalColumn: localColumn,
+		LocalColumn:   localColumn,
+		LocalNullable: !neverNull(localField),
 	}, nil
+}
+
+func neverNull(f *schema.Field) bool {
+	return f.PrimaryKey || f.NotNull
 }
 
 // questionMarkDialector wraps any dialector to always use ? placeholders
@@ -555,18 +574,37 @@ func (d *questionMarkDialector) BindVarTo(writer clause.Writer, stmt *gorm.State
 type RelationshipInExpr struct {
 	clause.Expr
 	LocalColumn clause.Column
+	// LocalNullable says LocalColumn can be NULL; the expression then checks for it
+	// so that it stays true or false and never unknown.
+	LocalNullable bool
 }
 
 func (in *RelationshipInExpr) Build(builder clause.Builder) {
+	if in.LocalNullable {
+		_ = builder.WriteByte('(')
+		builder.WriteQuoted(in.LocalColumn)
+		_, _ = builder.WriteString(" IS NOT NULL AND ")
+	}
 	builder.WriteQuoted(in.LocalColumn)
 	_, _ = builder.WriteString(" IN (")
 	in.Expr.Build(builder)
 	_ = builder.WriteByte(')')
+	if in.LocalNullable {
+		_ = builder.WriteByte(')')
+	}
 }
 
 func (in *RelationshipInExpr) NegationBuild(builder clause.Builder) {
+	if in.LocalNullable {
+		_ = builder.WriteByte('(')
+		builder.WriteQuoted(in.LocalColumn)
+		_, _ = builder.WriteString(" IS NULL OR ")
+	}
 	builder.WriteQuoted(in.LocalColumn)
 	_, _ = builder.WriteString(" NOT IN (")
 	in.Expr.Build(builder)
 	_ = builder.WriteByte(')')
+	if in.LocalNullable {
+		_ = builder.WriteByte(')')
+	}
 }
