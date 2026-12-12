@@ -199,10 +199,6 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 			return nil, err
 		}
 	}
-	return addFilterMap(db, stmt, filterMap, opts)
-}
-
-func addFilterMap(db *gorm.DB, stmt *gorm.Statement, filterMap map[string]any, opts *options) (*gorm.DB, error) {
 	expr, err := buildFilterExpr(stmt, filterMap, opts)
 	if err != nil {
 		return nil, err
@@ -485,11 +481,8 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 
 	subQuery := stmt.DB.Session(&gorm.Session{NewDB: true}).Model(relatedModelInstance)
 
-	subStmt := &gorm.Statement{DB: subQuery}
-	if err := subStmt.Parse(relatedModelInstance); err != nil {
-		return nil, errors.Wrap(err, "parse schema with db")
-	}
-	subQuery, err := addFilterMap(subQuery, subStmt, filter, opts)
+	// The nested map was split out of an already-accepted filter, so it is trusted.
+	subQuery, err := addFilter(subQuery, filterpkg.Map(filter), opts)
 	if err != nil {
 		return nil, err
 	}
