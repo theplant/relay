@@ -316,6 +316,8 @@ db.Scopes(gormfilter.Scope(&UserFilter{ID: &filter.ID{In: ids, Neq: &self}})).Fi
 db.Where("id IN ?", ids).Scopes(gormfilter.Scope(clientFilter)).Find(&users)
 ```
 
+`filter.Transform` checks its output too, because a hook can rename or skip keys. A field filter a hook leaves empty (for example, after moving its condition to a sibling key) is dropped; an `And` / `Or` item, a `Not`, or the whole filter left with no condition is an error.
+
 When the restriction has to travel in a request to another service and you cannot reach its `db`, send it as the only operator of its field filter, so that an empty list is refused on the other side, or check the list yourself and do not send the request.
 
 ### NULL Handling

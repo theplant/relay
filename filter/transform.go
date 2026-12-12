@@ -124,21 +124,29 @@ func (o *TransformOutput) skip() bool {
 // TransformFunc is a function that transforms keys and values.
 type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
-// Transform applies transformations to a filter map. Its result is pruned like ToMap's,
-// and refused where pruning would widen the query (see ToMap), because gormfilter.Scope
-// trusts the Map it returns. Pass a map without empty lists standing for unset fields.
+// Transform applies transformations to a filter map.
+//
+// The input is pruned in place like ToMap's and refused where pruning would widen
+// the query (see ToMap). The output is checked again, because a hook can rename or
+// skip keys: a field filter a hook left empty (say, its condition was moved to a
+// sibling key) is dropped, but an And/Or item, a Not or the whole filter left with
+// no condition is refused, since dropping it would widen the result.
 func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
+	}
+	if err := pruneFilter(sourceMap, "", false); err != nil {
+		return nil, err
 	}
 	rootMap := make(map[string]any)
 	if err := transformMap(sourceMap, rootMap, nil, nil, transform); err != nil {
 		return nil, err
 	}
-	// Check the output: its keys are the ones Scope reads, and a hook that skips a key
-	// can leave an Or item or a Not empty.
-	if err := pruneFilter(rootMap, ""); err != nil {
+	if err := pruneFilter(rootMap, "", true); err != nil {
 		return nil, err
+	}
+	if len(rootMap) == 0 && len(sourceMap) > 0 {
+		return nil, errors.New("filter has no condition left after transform, which is true for every row")
 	}
 	return Map(rootMap), nil
 }
