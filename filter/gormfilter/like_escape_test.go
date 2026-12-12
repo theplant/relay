@@ -56,3 +56,43 @@ func TestLikeNamesItsEscapeCharacter(t *testing.T) {
 	require.Contains(t, stmt.SQL.String(), `LIKE $1 ESCAPE '!'`)
 	require.Equal(t, []any{"%50!%%"}, stmt.Vars)
 }
+
+// namedDialector reuses the test database's dialector under another name, so
+// the SQL built for that database can be checked without connecting to it.
+type namedDialector struct {
+	gorm.Dialector
+	name string
+}
+
+func (d namedDialector) Name() string { return d.name }
+
+// SQLite's LIKE ignores ASCII case and MySQL's default collations ignore case,
+// so without Fold the string operators use a case-sensitive form there.
+// PostgreSQL keeps plain LIKE.
+func TestLikeIsCaseSensitiveOnEveryDatabase(t *testing.T) {
+	sqlFor := func(name string, f filter.String) (string, []any) {
+		d, err := gorm.Open(namedDialector{Dialector: db.Dialector, name: name}, &gorm.Config{DryRun: true})
+		require.NoError(t, err)
+		stmt := d.Scopes(gormfilter.Scope(&LikeCodeFilter{Code: &f})).Find(&[]*LikeCode{}).Statement
+		return stmt.SQL.String(), stmt.Vars
+	}
+
+	sql, vars := sqlFor("postgres", filter.String{Contains: lo.ToPtr("a*_")})
+	require.Contains(t, sql, `"like_codes"."code" LIKE $1 ESCAPE '!'`)
+	require.Equal(t, []any{"%a*!_%"}, vars)
+
+	sql, vars = sqlFor("sqlite", filter.String{Contains: lo.ToPtr("a*_[?")})
+	require.Contains(t, sql, `"like_codes"."code" GLOB $1`)
+	require.Equal(t, []any{"*a[*]_[[][?]*"}, vars)
+
+	sql, vars = sqlFor("mysql", filter.String{StartsWith: lo.ToPtr("50%")})
+	require.Contains(t, sql, `"like_codes"."code" LIKE CAST($1 AS BINARY) ESCAPE '!'`)
+	require.Equal(t, []any{"50!%%"}, vars)
+
+	// Fold is case-insensitive on purpose: LOWER(...) LIKE everywhere.
+	for _, name := range []string{"sqlite", "mysql"} {
+		sql, vars = sqlFor(name, filter.String{EndsWith: lo.ToPtr("OFF"), Fold: true})
+		require.Contains(t, sql, `LOWER("like_codes"."code") LIKE $1 ESCAPE '!'`, name)
+		require.Equal(t, []any{"%off"}, vars, name)
+	}
+}

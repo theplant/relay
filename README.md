@@ -280,7 +280,9 @@ Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) item
 
 ### Database Support
 
-relay is tested against PostgreSQL. String pattern operators name their escape character (`ESCAPE '!'`), so literal matching also holds on MySQL and SQLite. Case sensitivity follows the database: SQLite's `LIKE` ignores ASCII case, and MySQL's default collations ignore case, so on those the string operators are case-insensitive even without `Fold`.
+relay is tested against PostgreSQL. `Contains`, `StartsWith` and `EndsWith` behave the same on PostgreSQL, MySQL and SQLite: they match literally, and are case-sensitive unless `Fold` is set. On SQLite they use `GLOB` and on MySQL a binary comparison, because both databases' `LIKE` ignores case by default.
+
+On MySQL, `Eq`, `Neq`, `In` and `NotIn` still follow the column's collation, which ignores case by default; use a case-sensitive collation (such as `utf8mb4_bin`) on columns that need exact comparison.
 
 ### Logical Combinations
 

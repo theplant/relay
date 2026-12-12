@@ -47,6 +47,9 @@ type Option func(*options)
 // none, and MySQL reads a backslash in a string literal as its own escape.
 var likeEscaper = strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`)
 
+// globEscaper makes GLOB's wildcards match literally by putting each in brackets.
+var globEscaper = strings.NewReplacer(`*`, `[*]`, `?`, `[?]`, `[`, `[[]`)
+
 func WithDisableBelongsTo() Option {
 	return func(o *options) {
 		o.disableBelongsTo = true
@@ -207,6 +210,31 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 		db = db.Where(expr)
 	}
 	return db, nil
+}
+
+// patternMatchExpr builds Contains, StartsWith and EndsWith as a literal match.
+// Without Fold the match is case-sensitive: SQLite's LIKE ignores ASCII case, so it
+// uses GLOB there, and MySQL's default collations ignore case, so the pattern is
+// compared as binary there. Every other database, PostgreSQL included, uses LIKE.
+func patternMatchExpr(dialect string, column any, op, str string, fold bool) clause.Expression {
+	wrap := func(escaped, any string) string {
+		switch op {
+		case "Contains":
+			return any + escaped + any
+		case "StartsWith":
+			return escaped + any
+		default: // EndsWith
+			return any + escaped
+		}
+	}
+	if !fold && dialect == "sqlite" {
+		return clause.Expr{SQL: "? GLOB ?", Vars: []any{column, wrap(globEscaper.Replace(str), "*")}}
+	}
+	pattern := wrap(likeEscaper.Replace(str), "%")
+	if !fold && dialect == "mysql" {
+		return clause.Expr{SQL: "? LIKE CAST(? AS BINARY) ESCAPE '!'", Vars: []any{column, pattern}}
+	}
+	return clause.Expr{SQL: "? LIKE ? ESCAPE '!'", Vars: []any{column, pattern}}
 }
 
 func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *options) (clause.Expression, error) {
@@ -407,17 +435,7 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 			if fold {
 				str = strings.ToLower(str)
 			}
-			str = likeEscaper.Replace(str)
-			pattern := str
-			switch op {
-			case "Contains":
-				pattern = "%" + str + "%"
-			case "StartsWith":
-				pattern = str + "%"
-			case "EndsWith":
-				pattern = "%" + str
-			}
-			expr = clause.Expr{SQL: "? LIKE ? ESCAPE '!'", Vars: []any{column, pattern}}
+			expr = patternMatchExpr(stmt.DB.Dialector.Name(), column, op, str, fold)
 
 		default:
 			return nil, errors.Errorf("unknown operator %s for field %q", op, fieldName)
