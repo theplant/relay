@@ -30,6 +30,10 @@ var valuerType = reflect.TypeOf((*driver.Valuer)(nil)).Elem()
 // it and the Go type can hold it (a pointer, or a Valuer such as sql.NullString).
 // A plain string or time.Time field never yields a NULL cursor value, so its
 // condition stays a bare comparison that an index can serve.
+//
+// WARNING: if such a column does hold NULL, GORM scans it as the zero value, the
+// cursor carries that, and paging past it skips every NULL row without an error.
+// Give the field a pointer or sql.Null* type, or make the column NOT NULL.
 func canBeNull(f *schema.Field) bool {
 	if f.PrimaryKey || f.NotNull {
 		return false

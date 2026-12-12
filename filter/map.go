@@ -21,7 +21,9 @@ var jsoniterForFilter = jsoniter.Config{
 }.Froze()
 
 // Map is a filter map whose keys were produced by server code: ToMap from a typed
-// filter struct, Transform, or protofilter.ToMap from a proto message. gormfilter.Scope
+// filter struct, or protofilter.ToMap from a proto message. Transform also returns a
+// Map but keeps whatever keys its input and hook give it, so call it only on a map
+// whose keys the server controls. gormfilter.Scope
 // accepts a Map but refuses a plain map[string]any, because a map decoded straight from a
 // client can name any column of the model, including ones the API never returns.
 // Convert with Map(m) only when the server built every key of m itself.
@@ -104,34 +106,50 @@ func restoreNumbers(v any) any {
 // It also refuses a nested filter that is set but holds no condition, which is what a
 // field filter built around a nil In looks like: {ID: &filter.Int{In: nil}} is an ID
 // filter with nothing in it, not the absence of one. Pruning would drop it too.
-// An empty item of And or Or is left to pruning: it is true, and dropping it from
-// an And changes nothing, from an Or only narrows.
+// An empty item of And or Or is refused as well: pruning it narrows an Or, and under
+// a Not that widens the result, so Not{Or: [{}]} would match every row.
+//
+// Operator values are not filters and are not looked into.
 func rejectEmptyLists(v any, path string) error {
-	switch val := v.(type) {
-	case map[string]any:
-		for k, item := range val {
-			p := k
-			if path != "" {
-				p = path + "." + k
+	val, ok := v.(map[string]any)
+	if !ok {
+		return nil
+	}
+	for k, item := range val {
+		p := k
+		if path != "" {
+			p = path + "." + k
+		}
+		list, isList := item.([]any)
+		if isList && len(list) == 0 && (k == "In" || k == "Or") {
+			return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
+		}
+		if operatorKeys[k] {
+			continue
+		}
+		if hollow(item) {
+			return errors.Errorf("field %q filter has no operators specified; leave it nil to not filter", p)
+		}
+		for _, sub := range list {
+			if hollow(sub) {
+				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
 			}
-			if list, ok := item.([]any); ok && len(list) == 0 && (k == "In" || k == "Or") {
-				return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
-			}
-			if hollow(item) {
-				return errors.Errorf("field %q filter has no operators specified; leave it nil to not filter", p)
-			}
-			if err := rejectEmptyLists(item, p); err != nil {
+			if err := rejectEmptyLists(sub, p); err != nil {
 				return err
 			}
 		}
-	case []any:
-		for _, item := range val {
-			if err := rejectEmptyLists(item, path); err != nil {
-				return err
-			}
+		if err := rejectEmptyLists(item, p); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// operatorKeys are the keys whose values are operands, not nested filters.
+var operatorKeys = map[string]bool{
+	"Eq": true, "Neq": true, "Lt": true, "Lte": true, "Gt": true, "Gte": true,
+	"In": true, "NotIn": true, "IsNull": true, "Contains": true, "StartsWith": true,
+	"EndsWith": true, "Fold": true,
 }
 
 // hollow reports whether v is a filter map with no condition in it. Fold alone is a

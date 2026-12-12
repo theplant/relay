@@ -1,0 +1,31 @@
+package protofilter_test
+
+import (
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	"github.com/theplant/relay/filter/protofilter"
+	testdatav1 "github.com/theplant/relay/protorelay/testdata/gen/testdata/v1"
+)
+
+// An empty item of And or Or is true. Dropping it from an Or narrows the Or, which
+// under a Not widens the result: Not{Or: [{}]} is "match nothing" and used to match all.
+func TestToMapRefusesAnEmptyAndOrItem(t *testing.T) {
+	_, err := protofilter.ToMap(&testdatav1.ProductFilter{Not: &testdatav1.ProductFilter{Or: []*testdatav1.ProductFilter{{}}}})
+	require.ErrorContains(t, err, `filter Not.Or has an empty item`)
+
+	_, err = protofilter.ToMap(&testdatav1.ProductFilter{And: []*testdatav1.ProductFilter{{}}})
+	require.ErrorContains(t, err, `filter And has an empty item`)
+}
+
+// A zero operand is a value, not an empty filter: the Unix epoch is a real time.
+func TestToMapAcceptsAZeroOperand(t *testing.T) {
+	m, err := protofilter.ToMap(&testdatav1.ProductFilter{
+		CreatedAt: &testdatav1.ProductFilter_CreatedAtFilter{Gte: timestamppb.New(time.Unix(0, 0))},
+	})
+	require.NoError(t, err)
+	require.Contains(t, m, "CreatedAt")
+}

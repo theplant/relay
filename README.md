@@ -297,6 +297,7 @@ A filter is a struct in which every operator is a field, so "I want an `In` here
 | the same over the wire: `id: { in: [] }` arrives as `id: {}` | **error**, for the same reason |
 | nil `In` next to another operator: `{In: nil, Gt: 5}`        | ⚠️ `In` is dropped, `Gt` still applies |
 | the field filter itself left nil                             | no filtering on that field     |
+| an empty item in `And` / `Or`: `Or: [{}, {...}]`             | **error**: an empty item is true for every row, and dropping it would widen a `Not` around it |
 
 The wire case matters because Protobuf encodes an empty `repeated` field and an unset one identically: a service that sends `In: []string{}` to another service has sent no `In` at all. What does arrive is the message around it, and a field filter with nothing in it is refused rather than dropped.
 
@@ -323,6 +324,9 @@ Operators follow SQL: a comparison with a NULL column is neither true nor false,
 A relationship filter is different: it means "a related row exists and matches", which is always true or false. `Not: {Company: {...}}` therefore includes rows that have no company.
 
 Keyset pagination can order by a nullable column. NULL rows come where the database puts them (after every value on PostgreSQL, before every value on MySQL and SQLite). Only a field whose Go type can hold NULL (a pointer, `sql.NullString` and the like) and that is not tagged `not null` gets the extra `OR column IS NULL` in its cursor condition; a plain `string` or `time.Time` field keeps a bare comparison.
+
+> [!WARNING]
+> **Ordering by a column that holds NULL through a plain `string`, `int` or `time.Time` field loses those rows without an error.** GORM reads the NULL as `""` (or `0`, or the zero time), the cursor carries that value, and the next page asks for `name > ''`, which no NULL row satisfies. relay cannot tell a NULL from the zero value at that point. If a column you let callers order by can be NULL, give its field a pointer or `sql.Null*` type, or make the column `NOT NULL`.
 
 ### Database Support
 

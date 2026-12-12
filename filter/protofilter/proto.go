@@ -71,6 +71,9 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	if err != nil {
 		return nil, err
 	}
+	// EmitUnpopulated writes every unset field as null or []; the message was checked
+	// above, so drop them before Transform checks the map again.
+	filter.Prune(camelCaseMap)
 
 	// Stage 2: Check complexity (early rejection of overly complex filters)
 	if err := filter.CheckComplexity(camelCaseMap, options.complexityLimits); err != nil {
@@ -100,7 +103,9 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 // It also refuses a nested message that is set but holds no condition. That is how an
 // empty In does arrive over the wire: the list is gone, but the field filter around it
 // is still there, and "an ID filter with nothing in it" is not "no ID filter".
-// An empty item of And or Or is left to pruning, which can only narrow the result.
+// An empty item of And or Or is refused too: pruning it narrows an Or, which under a
+// Not widens the result. Operator fields (Eq, Gte, ...) hold values, not filters, and
+// are not looked into: a Timestamp at the Unix epoch is all zero and still a value.
 func rejectEmptyLists(v reflect.Value, path string) error {
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
@@ -121,6 +126,12 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 		if path != "" {
 			p = path + "." + sf.Name
 		}
+		if operatorFields[sf.Name] {
+			if sf.Name == "In" && f.Kind() == reflect.Slice && !f.IsNil() && f.Len() == 0 {
+				return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
+			}
+			continue
+		}
 		if f.Kind() != reflect.Slice {
 			if hollow(f) {
 				return errors.Errorf("field %q filter has no operators specified; leave it unset to not filter", p)
@@ -134,12 +145,22 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
 		}
 		for j := range f.Len() {
+			if hollow(f.Index(j)) {
+				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
+			}
 			if err := rejectEmptyLists(f.Index(j), p); err != nil {
 				return err
 			}
 		}
 	}
 	return nil
+}
+
+// operatorFields are the fields of a field filter message that hold operands.
+var operatorFields = map[string]bool{
+	"Eq": true, "Neq": true, "Lt": true, "Lte": true, "Gt": true, "Gte": true,
+	"In": true, "NotIn": true, "IsNull": true, "Contains": true, "StartsWith": true,
+	"EndsWith": true, "Fold": true,
 }
 
 // hollow reports whether v is a message that is set but has every field unset.

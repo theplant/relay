@@ -97,3 +97,29 @@ func TestToMapRefusesAFieldFilterWithNoCondition(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, filter.Map{"ID": map[string]any{"Gt": float64(1)}}, m)
 }
+
+func TestToMapRefusesAnEmptyAndOrItem(t *testing.T) {
+	type F struct {
+		ID  *filter.Int
+		Not *F
+		And []*F
+		Or  []*F
+	}
+	_, err := filter.ToMap(&F{Not: &F{Or: []*F{{}}}})
+	require.ErrorContains(t, err, `filter Not.Or has an empty item`)
+
+	_, err = filter.ToMap(&F{Or: []*F{{}, {ID: &filter.Int{Eq: lo.ToPtr(1)}}}})
+	require.ErrorContains(t, err, `filter Or has an empty item`)
+}
+
+// Transform returns a Map that gormfilter.Scope trusts, so it refuses what ToMap refuses.
+func TestTransformRefusesEmptyListsAndHollowFilters(t *testing.T) {
+	same := func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		return &filter.TransformOutput{Key: in.KeyPath[len(in.KeyPath)-1], Value: in.Value}, nil
+	}
+	_, err := filter.Transform(map[string]any{"ID": map[string]any{"In": []any{}}}, same)
+	require.ErrorContains(t, err, "filter ID.In is an empty list")
+
+	_, err = filter.Transform(map[string]any{"Or": []any{map[string]any{}}}, same)
+	require.ErrorContains(t, err, "filter Or has an empty item")
+}
