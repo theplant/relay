@@ -242,7 +242,11 @@ func (a *KeysetFinder[T]) Find(ctx context.Context, after, before *map[string]an
 
 		nodes := make([]T, nodesVal.Len())
 		for i := 0; i < nodesVal.Len(); i++ {
-			nodes[i] = nodesVal.Index(i).Interface().(T)
+			node, ok := nodesVal.Index(i).Interface().(T)
+			if !ok {
+				return nil, errors.Errorf("db.Model type %s does not match the paginated type %T", nodesVal.Type().Elem(), node)
+			}
+			nodes[i] = node
 		}
 
 		if fromEnd {
