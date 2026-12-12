@@ -18,5 +18,5 @@ func TestNeqIsAnOperator(t *testing.T) {
 		return &filter.TransformOutput{Key: filter.Capitalize(in.KeyPath[len(in.KeyPath)-1]), Value: in.Value}, nil
 	})
 	require.NoError(t, err)
-	require.Equal(t, map[string]any{"Name": map[string]any{"Neq": "x"}}, got)
+	require.Equal(t, map[string]any{"Name": map[string]any{"Neq": "x"}}, map[string]any(got))
 }
