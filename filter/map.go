@@ -65,10 +65,9 @@ func ToMap(v any, opts ...ToMapOption) (Map, error) {
 		return nil, errors.Wrap(err, "unmarshal filter to map")
 	}
 	restoreNumbers(filterMap)
-	if err := rejectEmptyLists(filterMap, ""); err != nil {
+	if err := pruneFilter(filterMap, ""); err != nil {
 		return nil, err
 	}
-	prune(filterMap)
 	if err := CheckComplexity(filterMap, options.complexityLimits); err != nil {
 		return nil, err
 	}
@@ -98,51 +97,76 @@ func restoreNumbers(v any) any {
 	return v
 }
 
-// rejectEmptyLists refuses an In or Or that is an empty, non-nil list. Such a list
-// matches nothing, but pruning would drop it and the filter would then match every
-// row: a server that builds In from the IDs a caller may see would return the whole
-// table to a caller who may see none. A nil list still means "not set".
+// pruneFilter removes the unset parts of a filter map (nil values, and empty lists
+// that only say a field was not set) and refuses whatever removing would widen the
+// query instead:
 //
-// It also refuses a nested filter that is set but holds no condition, which is what a
-// field filter built around a nil In looks like: {ID: &filter.Int{In: nil}} is an ID
-// filter with nothing in it, not the absence of one. Pruning would drop it too.
-// An empty item of And or Or is refused as well: pruning it narrows an Or, and under
-// a Not that widens the result, so Not{Or: [{}]} would match every row.
+//   - an empty In or Or, which matches nothing. A server that builds In from the IDs
+//     a caller may see would otherwise return the whole table to a caller who may see
+//     none. A nil list still means "not set".
+//   - a nested filter that holds no condition once its unset parts are gone: a field
+//     filter around a nil In or an empty NotIn, a Not around an empty And, an empty
+//     And or Or item. Dropping it would drop the condition around it too, and under
+//     a Not that turns "match nothing" into "match everything".
 //
-// Operator values are not filters and are not looked into.
-func rejectEmptyLists(v any, path string) error {
-	val, ok := v.(map[string]any)
-	if !ok {
-		return nil
-	}
-	for k, item := range val {
+// The root map may end up empty: that is no filter. Operator values are not filters
+// and are left as they are.
+func pruneFilter(m map[string]any, path string) error {
+	for k, v := range m {
 		p := k
 		if path != "" {
 			p = path + "." + k
 		}
-		list, isList := item.([]any)
-		if isList && len(list) == 0 && (k == "In" || k == "Or") {
-			return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
-		}
-		if operatorKeys[k] {
-			continue
-		}
-		if hollow(item) {
-			return errors.Errorf("field %q filter has no operators specified; leave it nil to not filter", p)
-		}
-		for _, sub := range list {
-			if hollow(sub) {
-				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
+		switch val := v.(type) {
+		case nil:
+			delete(m, k)
+		case []any:
+			if len(val) == 0 {
+				if k == "In" || k == "Or" {
+					return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
+				}
+				delete(m, k)
+				continue
 			}
-			if err := rejectEmptyLists(sub, p); err != nil {
+			if operatorKeys[k] {
+				continue
+			}
+			for _, item := range val {
+				sub, ok := item.(map[string]any)
+				if !ok {
+					continue // gormfilter refuses it with a clearer message
+				}
+				if err := pruneFilter(sub, p); err != nil {
+					return err
+				}
+				if !holdsCondition(sub) {
+					return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
+				}
+			}
+		case map[string]any:
+			if operatorKeys[k] {
+				continue
+			}
+			if err := pruneFilter(val, p); err != nil {
 				return err
 			}
-		}
-		if err := rejectEmptyLists(item, p); err != nil {
-			return err
+			if !holdsCondition(val) {
+				return errors.Errorf("field %q filter has no operators specified; leave it nil to not filter", p)
+			}
 		}
 	}
 	return nil
+}
+
+// holdsCondition reports whether a pruned filter map has anything but Fold, which is
+// a modifier, not a condition.
+func holdsCondition(m map[string]any) bool {
+	for k := range m {
+		if k != "Fold" {
+			return true
+		}
+	}
+	return false
 }
 
 // operatorKeys are the keys whose values are operands, not nested filters.
@@ -150,21 +174,6 @@ var operatorKeys = map[string]bool{
 	"Eq": true, "Neq": true, "Lt": true, "Lte": true, "Gt": true, "Gte": true,
 	"In": true, "NotIn": true, "IsNull": true, "Contains": true, "StartsWith": true,
 	"EndsWith": true, "Fold": true,
-}
-
-// hollow reports whether v is a filter map with no condition in it. Fold alone is a
-// modifier, not a condition.
-func hollow(v any) bool {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return false
-	}
-	for k, item := range m {
-		if item != nil && k != "Fold" {
-			return false
-		}
-	}
-	return true
 }
 
 // Prune recursively removes nil values, empty slices, and empty nested maps.

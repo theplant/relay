@@ -133,11 +133,11 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			continue
 		}
 		if f.Kind() != reflect.Slice {
-			if hollow(f) {
-				return errors.Errorf("field %q filter has no operators specified; leave it unset to not filter", p)
-			}
 			if err := rejectEmptyLists(f, p); err != nil {
 				return err
+			}
+			if hollow(f) {
+				return errors.Errorf("field %q filter has no operators specified; leave it unset to not filter", p)
 			}
 			continue
 		}
@@ -145,11 +145,11 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
 		}
 		for j := range f.Len() {
-			if hollow(f.Index(j)) {
-				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
-			}
 			if err := rejectEmptyLists(f.Index(j), p); err != nil {
 				return err
+			}
+			if hollow(f.Index(j)) {
+				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
 			}
 		}
 	}
@@ -163,16 +163,19 @@ var operatorFields = map[string]bool{
 	"EndsWith": true, "Fold": true,
 }
 
-// hollow reports whether v is a message that is set but has every field unset.
+// hollow reports whether v is a message that is set but has every field unset or an
+// empty list: pruning would remove it, and the condition around it with it.
 func hollow(v reflect.Value) bool {
 	if v.Kind() != reflect.Pointer || v.IsNil() || v.Elem().Kind() != reflect.Struct {
 		return false
 	}
 	v = v.Elem()
 	for i := range v.NumField() {
-		if v.Type().Field(i).IsExported() && !v.Field(i).IsZero() {
-			return false
+		f := v.Field(i)
+		if !v.Type().Field(i).IsExported() || f.IsZero() || (f.Kind() == reflect.Slice && f.Len() == 0) {
+			continue
 		}
+		return false
 	}
 	return true
 }

@@ -2,7 +2,9 @@ package cursor
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
+	"reflect"
 	"strconv"
 
 	jsoniter "github.com/json-iterator/go"
@@ -129,6 +131,9 @@ func EncodeKeysetCursor(node any, keys []string) (string, error) {
 			delete(m, k)
 		}
 	}
+	if err := useValuerValues(node, m); err != nil {
+		return "", err
+	}
 
 	b, err = JSONMarshal(m)
 	if err != nil {
@@ -194,4 +199,43 @@ func decodeKeysetCursors(after, before *string, keys []string) (afterKeyset, bef
 		beforeKeyset = &m
 	}
 	return afterKeyset, beforeKeyset, nil
+}
+
+// useValuerValues replaces a key that marshalled as an object with the field's
+// driver.Value, when the field is a driver.Valuer such as sql.NullString. A cursor
+// value must be a single value that SQL can compare; the Value is that, or nil for NULL.
+func useValuerValues(node any, m map[string]any) error {
+	v := reflect.ValueOf(node)
+	// A finder node wraps the relay node; the fields are on the relay node.
+	if mt := v.MethodByName("RelayNode"); mt.IsValid() && mt.Type().NumIn() == 0 && mt.Type().NumOut() == 1 {
+		v = mt.Call(nil)[0]
+	}
+	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
+		if v.IsNil() {
+			return nil
+		}
+		v = v.Elem()
+	}
+	if v.Kind() != reflect.Struct {
+		return nil
+	}
+	for k, val := range m {
+		if _, isObject := val.(map[string]any); !isObject {
+			continue
+		}
+		f := v.FieldByName(k)
+		if !f.IsValid() || !f.CanInterface() {
+			continue
+		}
+		valuer, ok := f.Interface().(driver.Valuer)
+		if !ok {
+			continue
+		}
+		dv, err := valuer.Value()
+		if err != nil {
+			return errors.Wrapf(err, "failed to get the value of key %q when encoding cursor", k)
+		}
+		m[k] = dv
+	}
+	return nil
 }

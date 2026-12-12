@@ -29,3 +29,13 @@ func TestToMapAcceptsAZeroOperand(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, m, "CreatedAt")
 }
+
+func TestToMapRefusesAMessageLeftEmptyByEmptyLists(t *testing.T) {
+	_, err := protofilter.ToMap(&testdatav1.ProductFilter{Not: &testdatav1.ProductFilter{And: []*testdatav1.ProductFilter{}}})
+	require.ErrorContains(t, err, `field "Not" filter has no operators specified`)
+
+	_, err = protofilter.ToMap(&testdatav1.ProductFilter{Not: &testdatav1.ProductFilter{
+		Id: &testdatav1.ProductFilter_IDFilter{NotIn: []string{}},
+	}})
+	require.ErrorContains(t, err, `field "Not.Id" filter has no operators specified`)
+}

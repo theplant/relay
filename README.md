@@ -298,6 +298,7 @@ A filter is a struct in which every operator is a field, so "I want an `In` here
 | nil `In` next to another operator: `{In: nil, Gt: 5}`        | ⚠️ `In` is dropped, `Gt` still applies |
 | the field filter itself left nil                             | no filtering on that field     |
 | an empty item in `And` / `Or`: `Or: [{}, {...}]`             | **error**: an empty item is true for every row, and dropping it would widen a `Not` around it |
+| anything left empty once unset parts are removed: `{NotIn: []}`, `Not: {And: []}` | **error**, for the same reason |
 
 The wire case matters because Protobuf encodes an empty `repeated` field and an unset one identically: a service that sends `In: []string{}` to another service has sent no `In` at all. What does arrive is the message around it, and a field filter with nothing in it is refused rather than dropped.
 

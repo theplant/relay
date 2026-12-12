@@ -66,7 +66,11 @@ func TestToMapRefusesEmptyInAndOr(t *testing.T) {
 	_, err = filter.ToMap(&F{Or: []*F{}})
 	require.ErrorContains(t, err, "filter Or is an empty list")
 
-	m, err := filter.ToMap(&F{ID: &filter.Int{In: nil, NotIn: []int{}}, Or: nil})
+	// An empty NotIn excludes nothing, so this ID filter holds no condition.
+	_, err = filter.ToMap(&F{ID: &filter.Int{In: nil, NotIn: []int{}}, Or: nil})
+	require.ErrorContains(t, err, `field "ID" filter has no operators specified`)
+
+	m, err := filter.ToMap(&F{ID: nil, Or: nil})
 	require.NoError(t, err)
 	require.Empty(t, m)
 }
@@ -122,4 +126,50 @@ func TestTransformRefusesEmptyListsAndHollowFilters(t *testing.T) {
 
 	_, err = filter.Transform(map[string]any{"Or": []any{map[string]any{}}}, same)
 	require.ErrorContains(t, err, "filter Or has an empty item")
+}
+
+// Pruning removes unset parts, and a container left empty by that is refused rather
+// than dropped: Not{And: []} is NOT TRUE, and dropping it would match every row.
+func TestToMapRefusesWhatPruningWouldEmpty(t *testing.T) {
+	type F struct {
+		Code *filter.Int
+		Not  *F
+		And  []*F
+		Or   []*F
+	}
+	_, err := filter.ToMap(&F{Not: &F{And: []*F{}}})
+	require.ErrorContains(t, err, `field "Not" filter has no operators specified`)
+
+	_, err = filter.ToMap(&F{Not: &F{Or: []*F{{And: []*F{}}}}})
+	require.ErrorContains(t, err, `filter Not.Or has an empty item`)
+
+	_, err = filter.ToMap(&F{Not: &F{Code: &filter.Int{NotIn: []int{}}}})
+	require.ErrorContains(t, err, `field "Not.Code" filter has no operators specified`)
+
+	m, err := filter.ToMap(&F{And: []*F{}})
+	require.NoError(t, err)
+	require.Empty(t, m)
+}
+
+// Transform checks the map it produces, so client-style keys and keys a hook skips
+// are covered too.
+func TestTransformChecksItsOutput(t *testing.T) {
+	pascal := filter.WithSmartPascalCase()(func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		return &filter.TransformOutput{Key: in.KeyPath.Last(), Value: in.Value}, nil
+	})
+	_, err := filter.Transform(map[string]any{"or": []any{}}, pascal)
+	require.ErrorContains(t, err, "filter Or is an empty list")
+	_, err = filter.Transform(map[string]any{"id": map[string]any{"in": []any{}}}, pascal)
+	require.ErrorContains(t, err, "filter ID.In is an empty list")
+
+	skipOwner := func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		if in.KeyPath.Last() == "Owner" {
+			return nil, nil
+		}
+		return &filter.TransformOutput{Key: in.KeyPath.Last(), Value: in.Value}, nil
+	}
+	_, err = filter.Transform(map[string]any{"Or": []any{map[string]any{"Owner": map[string]any{"Eq": "x"}}}}, skipOwner)
+	require.ErrorContains(t, err, "filter Or has an empty item")
+	_, err = filter.Transform(map[string]any{"Not": map[string]any{"Owner": map[string]any{"Eq": "bob"}}}, skipOwner)
+	require.ErrorContains(t, err, `field "Not" filter has no operators specified`)
 }

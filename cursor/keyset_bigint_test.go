@@ -1,6 +1,7 @@
 package cursor
 
 import (
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,4 +34,24 @@ func TestKeysetCursorRefusesListsAndObjects(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(18446744073709551615), m["ID"])
 	require.Nil(t, m["Name"])
+}
+
+// A sql.Null* field marshals as an object, which a cursor cannot carry; its Value goes
+// into the cursor instead, so paging over a nullable column of that type works.
+func TestKeysetCursorStoresTheValueOfANullType(t *testing.T) {
+	type node struct {
+		ID int
+		NS sql.NullString
+	}
+	for _, ns := range []sql.NullString{{String: "a", Valid: true}, {}} {
+		c, err := EncodeKeysetCursor(&node{ID: 1, NS: ns}, []string{"ID", "NS"})
+		require.NoError(t, err)
+		m, err := DecodeKeysetCursor(c, []string{"ID", "NS"})
+		require.NoError(t, err)
+		if ns.Valid {
+			require.Equal(t, "a", m["NS"])
+		} else {
+			require.Nil(t, m["NS"])
+		}
+	}
 }
