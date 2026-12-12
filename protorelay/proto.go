@@ -8,7 +8,6 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/theplant/relay"
-	"github.com/theplant/relay/filter"
 	relayv1 "github.com/theplant/relay/protorelay/gen/relay/v1"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -35,18 +34,41 @@ type Order[T protoreflect.Enum] interface {
 	GetDirection() relayv1.OrderDirection
 }
 
+// OrderByOption customizes ParseOrderBy.
+type OrderByOption func(*orderByOptions)
+
+type orderByOptions struct {
+	fieldName func(enumValue string) string
+}
+
+// WithOrderFieldName sets how an order enum value (e.g. "CATEGORY_ID") becomes the
+// model's field name. The default matches proto-generated Go code ("CategoryId");
+// a model that follows Go naming ("CategoryID") passes filter.SmartPascalCase, as
+// its filters use filter.WithSmartPascalCase.
+func WithOrderFieldName(fieldName func(enumValue string) string) OrderByOption {
+	return func(o *orderByOptions) {
+		o.fieldName = fieldName
+	}
+}
+
 // ParseOrderBy parses proto order messages to OrderBy.
-func ParseOrderBy[T protoreflect.Enum, O Order[T]](orderBy []O, defaultOrderBy []relay.Order) ([]relay.Order, error) {
+func ParseOrderBy[T protoreflect.Enum, O Order[T]](orderBy []O, defaultOrderBy []relay.Order, opts ...OrderByOption) ([]relay.Order, error) {
 	if len(orderBy) == 0 {
 		return defaultOrderBy, nil
 	}
 
+	options := &orderByOptions{fieldName: lo.PascalCase}
+	for _, opt := range opts {
+		opt(options)
+	}
+
 	result := make([]relay.Order, 0, len(orderBy))
 	for _, o := range orderBy {
-		field, err := ParseOrderField(o.GetField())
+		enumStr, err := ParseEnum(o.GetField())
 		if err != nil {
-			return nil, err
+			return nil, errors.Wrap(err, "invalid order field")
 		}
+		field := options.fieldName(enumStr)
 
 		var direction relay.OrderDirection
 		switch o.GetDirection() {
@@ -76,9 +98,9 @@ func ParseOrderField(field protoreflect.Enum) (string, error) {
 		return "", errors.Wrap(err, "invalid order field")
 	}
 
-	// Convert SCREAMING_SNAKE_CASE to the Go field name, keeping initialisms
-	// upper-case: "CREATED_AT" -> "CreatedAt", "ID" -> "ID" (not "Id").
-	return filter.SmartPascalCase(enumStr), nil
+	// Convert SCREAMING_SNAKE_CASE to PascalCase
+	// e.g., "CREATED_AT" -> "CreatedAt"
+	return lo.PascalCase(enumStr), nil
 }
 
 const unspecifiedEnumValue = "UNSPECIFIED"

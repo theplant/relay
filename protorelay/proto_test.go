@@ -42,7 +42,7 @@ func NewProductService(db *gorm.DB) *ProductService {
 func (s *ProductService) ListProducts(ctx context.Context, req *testdatav1.ListProductsRequest) (*testdatav1.ListProductsResponse, error) {
 	orderBy, err := protorelay.ParseOrderBy(req.OrderBy, []relay.Order{
 		{Field: "CreatedAt", Direction: relay.OrderDirectionDesc},
-	})
+	}, protorelay.WithOrderFieldName(filter.SmartPascalCase))
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +302,7 @@ func TestParseProtoOrderField(t *testing.T) {
 		{
 			name:  "order by id",
 			field: testdatav1.ProductOrderField_PRODUCT_ORDER_FIELD_ID,
-			want:  "ID",
+			want:  "Id",
 		},
 		{
 			name:  "order by created_at",
@@ -363,7 +363,7 @@ func TestParseProtoOrderBy(t *testing.T) {
 				},
 			},
 			want: []relay.Order{
-				{Field: "ID", Direction: relay.OrderDirectionAsc},
+				{Field: "Id", Direction: relay.OrderDirectionAsc},
 			},
 		},
 		{
@@ -380,7 +380,7 @@ func TestParseProtoOrderBy(t *testing.T) {
 			},
 			want: []relay.Order{
 				{Field: "CreatedAt", Direction: relay.OrderDirectionDesc},
-				{Field: "ID", Direction: relay.OrderDirectionAsc},
+				{Field: "Id", Direction: relay.OrderDirectionAsc},
 			},
 		},
 		{
@@ -854,4 +854,34 @@ func TestParsePagination(t *testing.T) {
 		assert.Equal(t, lo.ToPtr(10), req.First)
 		assert.Nil(t, req.Last)
 	})
+}
+
+// The default spelling matches proto-generated Go code ("Id", "ApiKey"); a model that
+// follows Go naming ("ID") passes the name function it wants, as filters do with
+// filter.WithSmartPascalCase.
+func TestParseOrderByWithFieldName(t *testing.T) {
+	orderBy := []*testdatav1.ProductOrder{{
+		Field:     testdatav1.ProductOrderField_PRODUCT_ORDER_FIELD_ID,
+		Direction: relayv1.OrderDirection_ORDER_DIRECTION_ASC,
+	}}
+
+	got, err := protorelay.ParseOrderBy(orderBy, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "Id", got[0].Field)
+
+	got, err = protorelay.ParseOrderBy(orderBy, nil, protorelay.WithOrderFieldName(filter.SmartPascalCase))
+	require.NoError(t, err)
+	assert.Equal(t, "ID", got[0].Field)
+}
+
+// The example service's model uses Go naming, so ordering by ID must reach the database.
+func TestProductService_ListProductsOrderedByID(t *testing.T) {
+	resp, err := (&ProductService{db: db}).ListProducts(context.Background(), &testdatav1.ListProductsRequest{
+		OrderBy: []*testdatav1.ProductOrder{{
+			Field:     testdatav1.ProductOrderField_PRODUCT_ORDER_FIELD_ID,
+			Direction: relayv1.OrderDirection_ORDER_DIRECTION_ASC,
+		}},
+	})
+	require.NoError(t, err)
+	require.NotNil(t, resp)
 }
