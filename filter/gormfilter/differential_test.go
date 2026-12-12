@@ -393,7 +393,7 @@ func TestFilterMatchesReferenceEvaluator(t *testing.T) {
 	rnd := rand.New(rand.NewSource(42))
 	for i := 0; i < 1500; i++ {
 		f := genItem(rnd, 3)
-		m, err := filter.ToMap(f)
+		m, err := filter.ToMap(f, filter.WithComplexityLimits(nil))
 		require.NoError(t, err)
 		var got []string
 		tx := db.Model(&FzItem{}).Where("fz_items.a IS NOT NULL").Scopes(gormfilter.Scope(m)).Where("fz_items.id <> ?", "i050").Order("id").Pluck("id", &got)
