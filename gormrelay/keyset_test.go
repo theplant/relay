@@ -394,12 +394,23 @@ func TestKeysetCursor(t *testing.T) {
 			},
 		},
 		{
-			name:             "Invalid: Limit if not set without EnsureLimits",
-			defaultLimit:     withoutEnsureLimits,
-			maxLimit:         withoutEnsureLimits,
-			applyCursorsFunc: applyCursorsFunc,
-			paginateRequest:  &relay.PaginateRequest[*User]{},
-			expectedError:    "first or last must be set",
+			name:               "Limit not set without EnsureLimits uses relay.DefaultLimit",
+			defaultLimit:       withoutEnsureLimits,
+			maxLimit:           withoutEnsureLimits,
+			applyCursorsFunc:   applyCursorsFunc,
+			paginateRequest:    &relay.PaginateRequest[*User]{},
+			expectedEdgesLen:   relay.DefaultLimit,
+			expectedTotalCount: lo.ToPtr(100),
+			expectedPageInfo: &relay.PageInfo{
+				HasNextPage:     true,
+				HasPreviousPage: false,
+				StartCursor: lo.ToPtr(mustEncodeKeysetCursor(
+					&User{ID: 0 + 1, Name: "name0", Age: 100}, primaryOrderByKeys,
+				)),
+				EndCursor: lo.ToPtr(mustEncodeKeysetCursor(
+					&User{ID: 9 + 1, Name: "name9", Age: 91}, primaryOrderByKeys,
+				)),
+			},
 		},
 		{
 			name:             "First 2 after cursor 0",
