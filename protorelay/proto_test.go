@@ -876,12 +876,16 @@ func TestParseOrderByWithFieldName(t *testing.T) {
 
 // The example service's model uses Go naming, so ordering by ID must reach the database.
 func TestProductService_ListProductsOrderedByID(t *testing.T) {
+	resetDB(t)
+
 	resp, err := (&ProductService{db: db}).ListProducts(context.Background(), &testdatav1.ListProductsRequest{
 		OrderBy: []*testdatav1.ProductOrder{{
 			Field:     testdatav1.ProductOrderField_PRODUCT_ORDER_FIELD_ID,
-			Direction: relayv1.OrderDirection_ORDER_DIRECTION_ASC,
+			Direction: relayv1.OrderDirection_ORDER_DIRECTION_DESC,
 		}},
+		Pagination: &relayv1.Pagination{First: lo.ToPtr(int32(3))},
 	})
 	require.NoError(t, err)
-	require.NotNil(t, resp)
+	require.Len(t, resp.Edges, 3)
+	assert.Greater(t, resp.Edges[0].Node.Id, resp.Edges[1].Node.Id)
 }
