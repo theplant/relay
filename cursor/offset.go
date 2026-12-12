@@ -58,6 +58,10 @@ func NewOffsetAdapter[T any](finder OffsetFinder[T]) relay.ApplyCursorsFunc[T] {
 			}
 			before = totalCount
 		}
+		if before != nil && totalCount != nil && *before > *totalCount {
+			// A stale cursor past the end: nothing lies between the end and it.
+			before = totalCount
+		}
 
 		limit, skip := req.Limit, 0
 		if after != nil {
