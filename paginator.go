@@ -133,17 +133,6 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 
 	lazyEdges := rsp.LazyEdges
 
-	processor := GetNodeProcessor[T](ctx)
-	if processor != nil {
-		for _, lazyEdge := range lazyEdges {
-			node, err := processor(ctx, lazyEdge.Node)
-			if err != nil {
-				return nil, err
-			}
-			lazyEdge.Node = node
-		}
-	}
-
 	var hasPreviousPage, hasNextPage bool
 
 	if req.First != nil && len(lazyEdges) > *req.First {
@@ -160,6 +149,18 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	}
 	if req.After != nil && rsp.HasAfterOrPrevious {
 		hasPreviousPage = true
+	}
+
+	// Only the edges returned; the look-ahead edge is dropped above.
+	processor := GetNodeProcessor[T](ctx)
+	if processor != nil {
+		for _, lazyEdge := range lazyEdges {
+			node, err := processor(ctx, lazyEdge.Node)
+			if err != nil {
+				return nil, err
+			}
+			lazyEdge.Node = node
+		}
 	}
 
 	conn := &Connection[T]{}
