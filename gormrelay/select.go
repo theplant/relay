@@ -28,6 +28,9 @@ func AppendSelect(columns ...clause.Column) func(db *gorm.DB) *gorm.DB {
 				}
 				exprSelect.Columns = append(exprSelect.Columns, columns...)
 				c.Expression = exprSelect
+			} else if c.Expression != nil {
+				// A Select with bind arguments is stored as a raw expression, not columns.
+				c.Expression = clause.CommaExpression{Exprs: []clause.Expression{c.Expression, clause.Select{Columns: columns}}}
 			}
 
 			if oldBuilder != nil {
