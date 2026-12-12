@@ -318,6 +318,10 @@ When the restriction has to travel in a request to another service and you canno
 
 ### NULL Handling
 
+Operators follow SQL: a comparison with a NULL column is neither true nor false, so `Neq`, `NotIn` and a `Not` around a comparison all leave rows with a NULL in that column out. Use `IsNull` to select them.
+
+A relationship filter is different: it means "a related row exists and matches", which is always true or false. `Not: {Company: {...}}` therefore includes rows that have no company.
+
 Keyset pagination can order by a nullable column. NULL rows come where the database puts them (after every value on PostgreSQL, before every value on MySQL and SQLite). Only a field whose Go type can hold NULL (a pointer, `sql.NullString` and the like) and that is not tagged `not null` gets the extra `OR column IS NULL` in its cursor condition; a plain `string` or `time.Time` field keeps a bare comparison.
 
 > [!WARNING]
