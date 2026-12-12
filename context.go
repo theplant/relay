@@ -12,6 +12,11 @@ func (s Skip) All() bool {
 
 type ctxKeySkip struct{}
 
+// WithSkip tells Paginate which parts of the connection the caller does not need.
+// TotalCount is computed with a separate COUNT(*) over the whole filtered set on
+// every request, which gets expensive on large tables; only the caller knows
+// whether the client shows a total, so set TotalCount when it does not (a GraphQL
+// resolver can derive this from the selected fields).
 func WithSkip(ctx context.Context, skip Skip) context.Context {
 	return context.WithValue(ctx, ctxKeySkip{}, skip)
 }

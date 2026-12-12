@@ -6,7 +6,7 @@
 
 - **Supports keyset-based and offset-based pagination**: You can freely choose high-performance keyset pagination based on multiple indexed columns, or use offset pagination.
 - **Optional cursor encryption**: Supports encrypting cursors using `GCM(AES)` or `Base64` to ensure the security of pagination information.
-- **Flexible query strategies**: Optionally skip the `TotalCount` query to improve performance, especially in large datasets.
+- **Flexible query strategies**: Optionally skip the `TotalCount` query to improve performance, especially in large datasets. It runs a `COUNT(*)` over the whole filtered set on every request unless skipped, and relay cannot tell whether your client shows a total, so endpoints that do not display one should set `relay.WithSkip(ctx, relay.Skip{TotalCount: true})`.
 - **Non-generic support**: Even without using Go generics, you can paginate using the `any` type for flexible use cases.
 - **Computed fields**: Add database-level calculated fields using SQL expressions for sorting and pagination.
 - **Powerful filtering**: Type-safe filtering with support for comparison operators, string matching, logical combinations, and relationship filtering.
@@ -249,7 +249,7 @@ The filter package provides the following types and operators:
 - `Eq`, `Neq`: Equal / Not equal
 - `Lt`, `Lte`, `Gt`, `Gte`: Less than, Less than or equal, Greater than, Greater than or equal
 - `In`, `NotIn`: In / Not in array
-- `Contains`, `StartsWith`, `EndsWith`: String pattern matching
+- `Contains`, `StartsWith`, `EndsWith`: Literal substring / prefix / suffix match (`%` and `_` in the value are not wildcards)
 - `Fold`: Case-insensitive comparison (works with all string operators)
 - `IsNull`: Null check
 
@@ -269,6 +269,18 @@ The filter package provides the following types and operators:
 - `Eq`, `Neq`, `Lt`, `Lte`, `Gt`, `Gte`: Time comparison
 - `In`, `NotIn`: In / Not in array
 - `IsNull`: Null check
+
+### Accepted Inputs and Limits
+
+`gormfilter.Scope` accepts a typed filter struct, or a `filter.Map` built by `filter.ToMap` or `protofilter.ToMap`. It refuses a plain `map[string]any`, because a map decoded from a client can name any column of the model, including ones the API never returns. Convert with `filter.Map(m)` only when the server built every key of `m` itself.
+
+Typed filters are checked against `filter.DefaultLimits` (depth, field count, logical operators, OR branches) when converted. Pass `filter.WithComplexityLimits(...)` to `filter.ToMap` to change the limits, or `nil` to turn the check off.
+
+Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
+
+### Database Support
+
+relay is tested against PostgreSQL. String pattern operators name their escape character (`ESCAPE '!'`), so literal matching also holds on MySQL and SQLite. Case sensitivity follows the database: SQLite's `LIKE` ignores ASCII case, and MySQL's default collations ignore case, so on those the string operators are case-insensitive even without `Fold`.
 
 ### Logical Combinations
 
