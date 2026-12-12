@@ -229,7 +229,12 @@ func useValuerValues(node any, m map[string]any) error {
 		}
 		valuer, ok := f.Interface().(driver.Valuer)
 		if !ok {
-			continue
+			// Value may have a pointer receiver.
+			ptr := reflect.New(f.Type())
+			ptr.Elem().Set(f)
+			if valuer, ok = ptr.Interface().(driver.Valuer); !ok {
+				continue
+			}
 		}
 		dv, err := valuer.Value()
 		if err != nil {

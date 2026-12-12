@@ -39,3 +39,10 @@ func TestToMapRefusesAMessageLeftEmptyByEmptyLists(t *testing.T) {
 	}})
 	require.ErrorContains(t, err, `field "Not.Id" filter has no operators specified`)
 }
+
+// protojson writes a nil list item as {}, which pruning would then drop: under a Not
+// that widened the result. Over the wire the same item arrives as an empty message.
+func TestToMapRefusesANilAndOrItem(t *testing.T) {
+	_, err := protofilter.ToMap(&testdatav1.ProductFilter{Not: &testdatav1.ProductFilter{And: []*testdatav1.ProductFilter{nil}}})
+	require.ErrorContains(t, err, `filter Not.And has an empty item`)
+}

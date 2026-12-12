@@ -2,6 +2,7 @@ package cursor
 
 import (
 	"database/sql"
+	"database/sql/driver"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -54,4 +55,29 @@ func TestKeysetCursorStoresTheValueOfANullType(t *testing.T) {
 			require.Nil(t, m["NS"])
 		}
 	}
+}
+
+type ptrValuer struct {
+	V     string
+	Valid bool
+}
+
+func (p *ptrValuer) Value() (driver.Value, error) {
+	if !p.Valid {
+		return nil, nil
+	}
+	return p.V, nil
+}
+
+// A Valuer whose Value has a pointer receiver is stored by value in the node.
+func TestKeysetCursorStoresThePointerReceiverValue(t *testing.T) {
+	type node struct {
+		ID int
+		C  ptrValuer
+	}
+	c, err := EncodeKeysetCursor(&node{ID: 1, C: ptrValuer{V: "c", Valid: true}}, []string{"ID", "C"})
+	require.NoError(t, err)
+	m, err := DecodeKeysetCursor(c, []string{"ID", "C"})
+	require.NoError(t, err)
+	require.Equal(t, "c", m["C"])
 }

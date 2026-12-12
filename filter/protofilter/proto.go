@@ -145,6 +145,9 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
 		}
 		for j := range f.Len() {
+			if item := f.Index(j); item.Kind() == reflect.Pointer && item.IsNil() {
+				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
+			}
 			if err := rejectEmptyLists(f.Index(j), p); err != nil {
 				return err
 			}

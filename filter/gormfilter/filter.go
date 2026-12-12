@@ -204,8 +204,11 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 		// Keys of a plain map may come straight from a client and name any column.
 		return nil, errors.New("plain map[string]any filter refused: build it with filter.ToMap or protofilter.ToMap, or convert a map whose keys the server built with filter.Map(m)")
 	default:
+		// No complexity limits here, as before: a server may build a long In or a wide
+		// Or itself. A client's filter is limited where it comes in, by filter.ToMap
+		// or protofilter.ToMap.
 		var err error
-		filterMap, err = filterpkg.ToMap(filter)
+		filterMap, err = filterpkg.ToMap(filter, filterpkg.WithComplexityLimits(nil))
 		if err != nil {
 			return nil, err
 		}
