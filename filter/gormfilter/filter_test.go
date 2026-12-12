@@ -974,7 +974,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"NonExistentField": map[string]any{
 					"Eq": "test",
 				},
@@ -992,7 +992,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"And": "invalid",
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1008,7 +1008,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Or": "invalid",
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1024,7 +1024,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Not": "invalid",
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1040,7 +1040,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": 123,
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1056,7 +1056,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"In": "not-an-array",
 				},
@@ -1074,7 +1074,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"IsNull": "not-a-bool",
 				},
@@ -1092,7 +1092,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"Contains": 123,
 				},
@@ -1110,7 +1110,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"UnknownOp": "test",
 				},

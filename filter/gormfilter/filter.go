@@ -44,7 +44,7 @@ type Option func(*options)
 // WithComplexityLimits replaces the filter.DefaultLimits a typed filter is checked
 // against when it is passed to Scope; nil turns the check off. Use nil only for a
 // filter the server built itself, such as an In over a long list of its own IDs.
-// A map[string]any is not checked here: protofilter.ToMap and filter.ToMap check it.
+// A filter.Map is not checked here: filter.ToMap and protofilter.ToMap check it.
 func WithComplexityLimits(limits *filterpkg.ComplexityLimits) Option {
 	return func(o *options) {
 		o.complexityLimits = limits
@@ -200,9 +200,15 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 	}
 
 	var filterMap map[string]any
-	if _, ok := filter.(map[string]any); ok {
-		filterMap = filter.(map[string]any)
-	} else {
+	switch f := filter.(type) {
+	case filterpkg.Map:
+		filterMap = f
+	case map[string]any:
+		// Keys of a plain map may come straight from a client and name any column.
+		return nil, errors.New("plain map[string]any filter refused: build it with filter.ToMap or protofilter.ToMap, or convert a map whose keys the server built with filter.Map(m)")
+	default:
+		// A typed filter may come straight from a client, so it is limited by default;
+		// WithComplexityLimits(nil) is for one the server built.
 		var err error
 		filterMap, err = filterpkg.ToMap(filter, filterpkg.WithComplexityLimits(opts.complexityLimits))
 		if err != nil {
@@ -497,7 +503,8 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 
 	subQuery := stmt.DB.Session(&gorm.Session{NewDB: true}).Model(relatedModelInstance)
 
-	subQuery, err := addFilter(subQuery, filter, opts)
+	// The nested map was split out of an already-accepted filter, so it is trusted.
+	subQuery, err := addFilter(subQuery, filterpkg.Map(filter), opts)
 	if err != nil {
 		return nil, err
 	}

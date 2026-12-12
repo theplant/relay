@@ -126,8 +126,8 @@ type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
 // Transform applies transformations to a filter map. Its result is pruned like ToMap's,
 // and refused where pruning would widen the query (see ToMap), because gormfilter.Scope
-// trusts the map it returns. Pass a map without empty lists standing for unset fields.
-func Transform(sourceMap map[string]any, transform TransformFunc) (map[string]any, error) {
+// trusts the Map it returns. Pass a map without empty lists standing for unset fields.
+func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
 	}
@@ -140,7 +140,7 @@ func Transform(sourceMap map[string]any, transform TransformFunc) (map[string]an
 	if err := pruneFilter(rootMap, ""); err != nil {
 		return nil, err
 	}
-	return rootMap, nil
+	return Map(rootMap), nil
 }
 
 func transformMap(
