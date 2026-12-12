@@ -3,15 +3,16 @@ package protofilter
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"sync"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
-	"github.com/sunfmin/reflectutils"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/theplant/relay/filter"
 	"github.com/theplant/relay/protorelay"
@@ -63,6 +64,9 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	}
 
 	if err := rejectEmptyLists(reflect.ValueOf(protoFilter), ""); err != nil {
+		return nil, err
+	}
+	if err := rejectEmptyMessages(protoFilter); err != nil {
 		return nil, err
 	}
 
@@ -159,6 +163,53 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 	return nil
 }
 
+// rejectEmptyMessages refuses a message that is set but holds nothing, as protojson
+// sees it: it writes such a message as {}. This catches what Go reflection does not
+// see as empty, such as a oneof member set to a nil message or a typed-nil oneof.
+func rejectEmptyMessages(protoFilter proto.Message) error {
+	data, err := protojson.Marshal(protoFilter)
+	if err != nil {
+		return errors.Wrap(err, "marshal proto to json")
+	}
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return errors.Wrap(err, "unmarshal json")
+	}
+	return rejectEmptyObjects(v, "")
+}
+
+func rejectEmptyObjects(v any, path string) error {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			key := filter.Capitalize(k)
+			if operatorFields[key] {
+				continue
+			}
+			p := key
+			if path != "" {
+				p = path + "." + key
+			}
+			if m, ok := child.(map[string]any); ok && len(m) == 0 {
+				return errors.Errorf("field %q filter has no operators specified; leave it unset to not filter", p)
+			}
+			if err := rejectEmptyObjects(child, p); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if m, ok := item.(map[string]any); ok && len(m) == 0 {
+				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", path)
+			}
+			if err := rejectEmptyObjects(item, path); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // operatorFields are the fields of a field filter message that hold operands.
 var operatorFields = map[string]bool{
 	"Eq": true, "Neq": true, "Lt": true, "Lte": true, "Gt": true, "Gte": true,
@@ -236,7 +287,48 @@ func getTypeInfoCache() *lru.Cache[typeCacheKey, *typeInfo] {
 	return typeInfoCache
 }
 
-func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string) *typeInfo {
+// fieldGoType finds the field a key path names through the message descriptor, which
+// also sees oneof members (a Go struct holds those behind an interface). It returns
+// the Go type of an enum field, or of a list of enums, and nil otherwise.
+func fieldGoType(md protoreflect.MessageDescriptor, segments filter.KeyPath) reflect.Type {
+	var fd protoreflect.FieldDescriptor
+	for _, seg := range segments {
+		if strings.HasPrefix(seg, "[") {
+			continue
+		}
+		if fd != nil {
+			if fd.Message() == nil {
+				return nil
+			}
+			md = fd.Message()
+		}
+		fd = nil
+		fields := md.Fields()
+		for i := range fields.Len() {
+			if filter.Capitalize(fields.Get(i).JSONName()) == seg {
+				fd = fields.Get(i)
+				break
+			}
+		}
+		if fd == nil {
+			return nil
+		}
+	}
+	if fd == nil || fd.Enum() == nil {
+		return nil
+	}
+	et, err := protoregistry.GlobalTypes.FindEnumByName(fd.Enum().FullName())
+	if err != nil {
+		return nil
+	}
+	t := reflect.TypeOf(et.New(0))
+	if fd.IsList() {
+		return reflect.SliceOf(t)
+	}
+	return t
+}
+
+func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string, segments filter.KeyPath) *typeInfo {
 	if model == nil || keyPath == "" {
 		return nil
 	}
@@ -252,7 +344,7 @@ func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string) *t
 	}
 
 	info := &typeInfo{}
-	info.fieldType = reflectutils.GetType(model, keyPath)
+	info.fieldType = fieldGoType(model.ProtoReflect().Descriptor(), segments)
 
 	if info.fieldType != nil {
 		info.isSlice = info.fieldType.Kind() == reflect.Slice
@@ -284,7 +376,7 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 		}
 
 		keyPath := input.KeyPath.String()
-		info := getTypeInfo(modelType, model, keyPath)
+		info := getTypeInfo(modelType, model, keyPath, input.KeyPath)
 		if info == nil || info.fieldType == nil {
 			return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 		}
