@@ -215,7 +215,7 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 // patternMatchExpr builds Contains, StartsWith and EndsWith as a literal match.
 // Without Fold the match is case-sensitive: SQLite's LIKE ignores ASCII case, so it
 // uses GLOB there, and MySQL's default collations ignore case, so the pattern is
-// compared as binary there. Every other database, PostgreSQL included, uses LIKE.
+// also compared as binary there. Every other database, PostgreSQL included, uses LIKE.
 func patternMatchExpr(dialect string, column any, op, str string, fold bool) clause.Expression {
 	wrap := func(escaped, any string) string {
 		switch op {
@@ -232,7 +232,9 @@ func patternMatchExpr(dialect string, column any, op, str string, fold bool) cla
 	}
 	pattern := wrap(likeEscaper.Replace(str), "%")
 	if !fold && dialect == "mysql" {
-		return clause.Expr{SQL: "? LIKE CAST(? AS BINARY) ESCAPE '!'", Vars: []any{column, pattern}}
+		// The plain LIKE lets MySQL use an index range scan for StartsWith; the binary
+		// one alone would scan the whole index.
+		return clause.Expr{SQL: "(? LIKE ? ESCAPE '!' AND ? LIKE CAST(? AS BINARY) ESCAPE '!')", Vars: []any{column, pattern, column, pattern}}
 	}
 	return clause.Expr{SQL: "? LIKE ? ESCAPE '!'", Vars: []any{column, pattern}}
 }

@@ -86,8 +86,9 @@ func TestLikeIsCaseSensitiveOnEveryDatabase(t *testing.T) {
 	require.Equal(t, []any{"*a[*]_[[][?]*"}, vars)
 
 	sql, vars = sqlFor("mysql", filter.String{StartsWith: lo.ToPtr("50%")})
-	require.Contains(t, sql, `"like_codes"."code" LIKE CAST($1 AS BINARY) ESCAPE '!'`)
-	require.Equal(t, []any{"50!%%"}, vars)
+	// The plain LIKE keeps MySQL's index range scan; the binary one adds case sensitivity.
+	require.Contains(t, sql, `("like_codes"."code" LIKE $1 ESCAPE '!' AND "like_codes"."code" LIKE CAST($2 AS BINARY) ESCAPE '!')`)
+	require.Equal(t, []any{"50!%%", "50!%%"}, vars)
 
 	// Fold is case-insensitive on purpose: LOWER(...) LIKE everywhere.
 	for _, name := range []string{"sqlite", "mysql"} {
