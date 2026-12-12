@@ -202,7 +202,9 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 	if model == nil {
 		return nil, errors.New("model is nil")
 	}
-	stmt := &gorm.Statement{DB: db}
+	// Parse keeps a Table that is already set: db.Table names the table or alias the
+	// query reads from, and the filter's columns must be qualified with it.
+	stmt := &gorm.Statement{DB: db, Table: db.Statement.Table}
 	if err := stmt.Parse(model); err != nil {
 		return nil, errors.Wrap(err, "parse schema with db")
 	}
