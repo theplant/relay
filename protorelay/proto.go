@@ -8,6 +8,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/theplant/relay"
+	"github.com/theplant/relay/filter"
 	relayv1 "github.com/theplant/relay/protorelay/gen/relay/v1"
 
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -75,9 +76,9 @@ func ParseOrderField(field protoreflect.Enum) (string, error) {
 		return "", errors.Wrap(err, "invalid order field")
 	}
 
-	// Convert SCREAMING_SNAKE_CASE to PascalCase
-	// e.g., "CREATED_AT" -> "CreatedAt"
-	return lo.PascalCase(enumStr), nil
+	// Convert SCREAMING_SNAKE_CASE to the Go field name, keeping initialisms
+	// upper-case: "CREATED_AT" -> "CreatedAt", "ID" -> "ID" (not "Id").
+	return filter.SmartPascalCase(enumStr), nil
 }
 
 const unspecifiedEnumValue = "UNSPECIFIED"

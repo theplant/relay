@@ -274,7 +274,7 @@ The filter package provides the following types and operators:
 
 `gormfilter.Scope` accepts a typed filter struct, or a `filter.Map` built by `filter.ToMap` or `protofilter.ToMap`. It refuses a plain `map[string]any`, because a map decoded from a client can name any column of the model, including ones the API never returns. Convert with `filter.Map(m)` only when the server built every key of `m` itself.
 
-Typed filters are checked against `filter.DefaultLimits` (depth, field count, logical operators, OR branches) when converted. Pass `filter.WithComplexityLimits(...)` to `filter.ToMap` to change the limits, or `nil` to turn the check off.
+Typed filters are checked against `filter.DefaultLimits` (depth, field count, logical operators, OR branches, and the length of a list operand such as `In`: 100 values by default) when converted. A limit left at zero in your own `ComplexityLimits` is not enforced. Pass `filter.WithComplexityLimits(...)` to `filter.ToMap` to change the limits, or `nil` to turn the check off.
 
 Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
 

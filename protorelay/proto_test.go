@@ -302,7 +302,7 @@ func TestParseProtoOrderField(t *testing.T) {
 		{
 			name:  "order by id",
 			field: testdatav1.ProductOrderField_PRODUCT_ORDER_FIELD_ID,
-			want:  "Id",
+			want:  "ID",
 		},
 		{
 			name:  "order by created_at",
@@ -363,7 +363,7 @@ func TestParseProtoOrderBy(t *testing.T) {
 				},
 			},
 			want: []relay.Order{
-				{Field: "Id", Direction: relay.OrderDirectionAsc},
+				{Field: "ID", Direction: relay.OrderDirectionAsc},
 			},
 		},
 		{
@@ -380,7 +380,7 @@ func TestParseProtoOrderBy(t *testing.T) {
 			},
 			want: []relay.Order{
 				{Field: "CreatedAt", Direction: relay.OrderDirectionDesc},
-				{Field: "Id", Direction: relay.OrderDirectionAsc},
+				{Field: "ID", Direction: relay.OrderDirectionAsc},
 			},
 		},
 		{
