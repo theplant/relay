@@ -132,7 +132,11 @@ func pruneFilter(m map[string]any, path string, dropEmptyFields bool) error {
 				if name == "In" || name == "Or" {
 					return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
 				}
-				delete(m, k)
+				// An empty operand list or And holds no condition. Anywhere else a list is
+				// malformed: leave it for the caller to refuse rather than drop a filter.
+				if operatorKeys[name] || name == "And" {
+					delete(m, k)
+				}
 				continue
 			}
 			if operatorKeys[name] {
