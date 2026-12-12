@@ -280,6 +280,8 @@ Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) item
 
 An empty `In` or `Or` is an error, and so is a field filter left with no operator; a nil list next to another operator is silently dropped. See [A nil `In` or `Or` is not "none of these"](#a-nil-in-or-or-is-not-none-of-these) before you build a filter in server code.
 
+The `*gorm.DB` you hand to relay must not end in a top-level `Or`. GORM writes `Where(a).Or(b)` followed by more conditions as `a OR b AND ...`, so the filter and the cursor would only apply to `b`. Group it instead: `db.Where(db.Where(a).Or(b))`.
+
 ### A nil `In` or `Or` is not "none of these"
 
 > [!WARNING]
