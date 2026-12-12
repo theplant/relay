@@ -171,3 +171,24 @@ func TestTransformRefusesWhatAHookLeftWithNoCondition(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, m)
 }
+
+// Only an operand list or And may be empty and dropped. A Not or a field given an
+// empty list is malformed; dropping it would leave no condition, true for every row.
+func TestTransformRefusesAnEmptyListWhereAFilterBelongs(t *testing.T) {
+	keep := func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		return &filter.TransformOutput{Key: in.KeyPath.Last(), Value: in.Value}, nil
+	}
+	for _, src := range []map[string]any{
+		{"Not": []any{}},
+		{"Name": []any{}},
+		{"And": []any{map[string]any{"Not": []any{}}}},
+		{"Company": map[string]any{"Name": []any{}}},
+	} {
+		_, err := filter.Transform(src, keep)
+		require.Error(t, err, "%v", src)
+	}
+
+	m, err := filter.Transform(map[string]any{"And": []any{}, "Name": map[string]any{"NotIn": []any{}, "Eq": "x"}}, keep)
+	require.NoError(t, err)
+	require.Equal(t, filter.Map{"Name": map[string]any{"Eq": "x"}}, m)
+}
