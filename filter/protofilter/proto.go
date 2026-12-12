@@ -43,7 +43,7 @@ func WithComplexityLimits(limits *filter.ComplexityLimits) ToMapOption {
 // ToMap converts a proto filter message to a map with proper transformations.
 // It applies default transformations (enum conversion, capitalization) and any custom transforms.
 // By default, complexity is checked against filter.DefaultLimits.
-func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (map[string]any, error) {
+func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, error) {
 	if lo.IsNil(protoFilter) {
 		return nil, nil
 	}

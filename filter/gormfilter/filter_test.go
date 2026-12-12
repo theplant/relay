@@ -202,7 +202,7 @@ func TestScope(t *testing.T) {
 						Fold:     true,
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE LOWER("users"."name") LIKE $1 AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE LOWER("users"."name") LIKE $1 ESCAPE '!' AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"%john%"},
 			},
 			{
@@ -216,7 +216,7 @@ func TestScope(t *testing.T) {
 						Gte: lo.ToPtr(18),
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND LOWER("users"."name") LIKE $2) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND LOWER("users"."name") LIKE $2 ESCAPE '!') AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(18), "%john%"},
 			},
 			{
@@ -236,7 +236,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE (LOWER("users"."name") LIKE $1 OR "users"."age" >= $2) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE (LOWER("users"."name") LIKE $1 ESCAPE '!' OR "users"."age" >= $2) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"%john%", float64(18)},
 			},
 			{
@@ -270,7 +270,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE (LOWER("users"."name") LIKE $1 OR ("users"."age" > $2 AND "users"."created_at" > $3)) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE (LOWER("users"."name") LIKE $1 ESCAPE '!' OR ("users"."age" > $2 AND "users"."created_at" > $3)) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"j%", float64(30), "2024-01-01T00:00:00Z"},
 			},
 			{
@@ -293,7 +293,7 @@ func TestScope(t *testing.T) {
 						Gt: lo.ToPtr(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)),
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ((LOWER("users"."name") LIKE $1 AND "users"."age" > $2) AND "users"."created_at" > $3) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ((LOWER("users"."name") LIKE $1 ESCAPE '!' AND "users"."age" > $2) AND "users"."created_at" > $3) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"j%", float64(30), "2024-01-01T00:00:00Z"},
 			},
 			{
@@ -386,7 +386,7 @@ func TestScope(t *testing.T) {
 						Lt: lo.ToPtr(30),
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" < $1 AND "users"."name" LIKE $2) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" < $1 AND "users"."name" LIKE $2 ESCAPE '!') AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(30), "%son"},
 			},
 			{
@@ -401,7 +401,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 OR "users"."name" NOT LIKE $2) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 OR NOT "users"."name" LIKE $2 ESCAPE '!') AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(30), "%son"},
 			},
 			{
@@ -439,7 +439,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE LOWER("companies"."name") LIKE $1 AND "companies"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE LOWER("companies"."name") LIKE $1 ESCAPE '!' AND "companies"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"%tech%"},
 			},
 			{
@@ -454,7 +454,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE ("companies"."description" IS NOT NULL AND "companies"."name" LIKE $1) AND "companies"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE ("companies"."description" IS NOT NULL AND "companies"."name" LIKE $1 ESCAPE '!') AND "companies"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"Tech%"},
 			},
 			{
@@ -526,7 +526,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE ("companies"."country_id" IN (SELECT "countries"."id" FROM "countries" WHERE ("countries"."code" = $2 AND "countries"."name" = $3) AND "countries"."deleted_at" IS NULL) AND "companies"."name" LIKE $4) AND "companies"."deleted_at" IS NULL)) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE ("companies"."country_id" IN (SELECT "countries"."id" FROM "countries" WHERE ("countries"."code" = $2 AND "countries"."name" = $3) AND "countries"."deleted_at" IS NULL) AND "companies"."name" LIKE $4 ESCAPE '!') AND "companies"."deleted_at" IS NULL)) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(21), "US", "United States", "%Tech%"},
 			},
 			{
@@ -545,7 +545,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE ("companies"."country_id" IN (SELECT "countries"."id" FROM "countries" WHERE LOWER("countries"."name") LIKE $1 AND "countries"."deleted_at" IS NULL) AND LOWER("companies"."name") LIKE $2) AND "companies"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE ("companies"."country_id" IN (SELECT "countries"."id" FROM "countries" WHERE LOWER("countries"."name") LIKE $1 ESCAPE '!' AND "countries"."deleted_at" IS NULL) AND LOWER("companies"."name") LIKE $2 ESCAPE '!') AND "companies"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"%america%", "tech%"},
 			},
 			{
@@ -570,7 +570,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE LOWER("profiles"."bio") LIKE $1 AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE LOWER("profiles"."bio") LIKE $1 ESCAPE '!' AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"%engineer%"},
 			},
 			{
@@ -585,7 +585,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE ("profiles"."avatar" IS NOT NULL AND "profiles"."bio" LIKE $1) AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE ("profiles"."avatar" IS NOT NULL AND "profiles"."bio" LIKE $1 ESCAPE '!') AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"Software%"},
 			},
 			{
@@ -600,7 +600,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $2 AND "profiles"."deleted_at" IS NULL)) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $2 ESCAPE '!' AND "profiles"."deleted_at" IS NULL)) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(25), "%engineer%"},
 			},
 			{
@@ -617,7 +617,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE "companies"."name" = $1 AND "companies"."deleted_at" IS NULL) AND "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $2 AND "profiles"."deleted_at" IS NULL)) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."company_id" IN (SELECT "companies"."id" FROM "companies" WHERE "companies"."name" = $1 AND "companies"."deleted_at" IS NULL) AND "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $2 ESCAPE '!' AND "profiles"."deleted_at" IS NULL)) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"Tech Corp", "%developer%"},
 			},
 			{
@@ -631,7 +631,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" NOT IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $1 AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" NOT IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $1 ESCAPE '!' AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"%manager%"},
 			},
 			{
@@ -736,7 +736,7 @@ func TestScope(t *testing.T) {
 						Contains: lo.ToPtr("user"),
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."name" LIKE $2) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."name" LIKE $2 ESCAPE '!') AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(18), "%user%"},
 			},
 			{
@@ -748,7 +748,7 @@ func TestScope(t *testing.T) {
 						},
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $1 AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."id" IN (SELECT "profiles"."user_id" FROM "profiles" WHERE "profiles"."bio" LIKE $1 ESCAPE '!' AND "profiles"."deleted_at" IS NULL) AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{"%engineer%"},
 			},
 			{
@@ -824,7 +824,7 @@ func TestScope(t *testing.T) {
 						Contains: lo.ToPtr("user"),
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."name" LIKE $2) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."name" LIKE $2 ESCAPE '!') AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(18), "%user%"},
 			},
 			{
@@ -899,7 +899,7 @@ func TestScope(t *testing.T) {
 						Contains: lo.ToPtr("user"),
 					},
 				},
-				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."name" LIKE $2) AND "users"."deleted_at" IS NULL`,
+				wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND "users"."name" LIKE $2 ESCAPE '!') AND "users"."deleted_at" IS NULL`,
 				wantVars: []any{float64(18), "%user%"},
 			},
 			{
@@ -974,7 +974,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"NonExistentField": map[string]any{
 					"Eq": "test",
 				},
@@ -992,7 +992,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"And": "invalid",
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1008,7 +1008,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Or": "invalid",
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1024,7 +1024,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Not": "invalid",
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1040,7 +1040,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": 123,
 			})).
 			Session(&gorm.Session{DryRun: true}).
@@ -1056,7 +1056,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"In": "not-an-array",
 				},
@@ -1074,7 +1074,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"IsNull": "not-a-bool",
 				},
@@ -1092,7 +1092,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"Contains": 123,
 				},
@@ -1110,7 +1110,7 @@ func TestErrorHandling(t *testing.T) {
 		require.NoError(t, err)
 
 		stmt := db.Model(&User{}).
-			Scopes(gormfilter.Scope(map[string]any{
+			Scopes(gormfilter.Scope(filter.Map{
 				"Name": map[string]any{
 					"UnknownOp": "test",
 				},
@@ -1207,7 +1207,7 @@ func TestAdditionalOperators(t *testing.T) {
 					},
 				},
 			},
-			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" <= $1 OR "users"."name" NOT LIKE $2) AND "users"."deleted_at" IS NULL`,
+			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" <= $1 OR NOT "users"."name" LIKE $2 ESCAPE '!') AND "users"."deleted_at" IS NULL`,
 			wantVars: []any{float64(30), "%john%"},
 		},
 		{
@@ -1217,7 +1217,7 @@ func TestAdditionalOperators(t *testing.T) {
 					StartsWith: lo.ToPtr("J"),
 				},
 			},
-			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."name" LIKE $1 AND "users"."deleted_at" IS NULL`,
+			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE "users"."name" LIKE $1 ESCAPE '!' AND "users"."deleted_at" IS NULL`,
 			wantVars: []any{"J%"},
 		},
 		{
@@ -1228,7 +1228,7 @@ func TestAdditionalOperators(t *testing.T) {
 					Fold:     true,
 				},
 			},
-			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE LOWER("users"."name") LIKE $1 AND "users"."deleted_at" IS NULL`,
+			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE LOWER("users"."name") LIKE $1 ESCAPE '!' AND "users"."deleted_at" IS NULL`,
 			wantVars: []any{"%son"},
 		},
 		{
@@ -1292,7 +1292,7 @@ func TestAdditionalOperators(t *testing.T) {
 					},
 				},
 			},
-			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND ("users"."name" LIKE $2 AND "users"."name" LIKE $3)) AND "users"."deleted_at" IS NULL`,
+			wantSQL:  `SELECT "users"."id","users"."created_at","users"."updated_at","users"."deleted_at","users"."name","users"."description","users"."age","users"."company_id" FROM "users" WHERE ("users"."age" >= $1 AND ("users"."name" LIKE $2 ESCAPE '!' AND "users"."name" LIKE $3 ESCAPE '!')) AND "users"."deleted_at" IS NULL`,
 			wantVars: []any{float64(20), "%n", "J%"},
 		},
 		{

@@ -125,7 +125,7 @@ func (o *TransformOutput) skip() bool {
 type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
 // Transform applies transformations to a filter map.
-func Transform(sourceMap map[string]any, transform TransformFunc) (map[string]any, error) {
+func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
 	}
@@ -134,7 +134,7 @@ func Transform(sourceMap map[string]any, transform TransformFunc) (map[string]an
 		return nil, err
 	}
 	Prune(rootMap)
-	return rootMap, nil
+	return Map(rootMap), nil
 }
 
 func transformMap(
@@ -297,6 +297,7 @@ func appendContainer(parent []any, container any) []any {
 
 var knownKeys = map[string]bool{
 	"eq":          true,
+	"neq":         true,
 	"in":          true,
 	"not_in":      true,
 	"contains":    true,

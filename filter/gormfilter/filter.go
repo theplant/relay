@@ -42,6 +42,11 @@ type Option func(*options)
 
 // WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
 // This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
+// likeEscaper makes % and _ in the input match literally. The escape character is
+// named in the SQL (ESCAPE '!') because databases disagree on a default: SQLite has
+// none, and MySQL reads a backslash in a string literal as its own escape.
+var likeEscaper = strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`)
+
 func WithDisableBelongsTo() Option {
 	return func(o *options) {
 		o.disableBelongsTo = true
@@ -181,16 +186,23 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 	}
 
 	var filterMap map[string]any
-	if _, ok := filter.(map[string]any); ok {
-		filterMap = filter.(map[string]any)
-	} else {
+	switch f := filter.(type) {
+	case filterpkg.Map:
+		filterMap = f
+	case map[string]any:
+		// Keys of a plain map may come straight from a client and name any column.
+		return nil, errors.New("plain map[string]any filter refused: build it with filter.ToMap or protofilter.ToMap, or convert a map whose keys the server built with filter.Map(m)")
+	default:
 		var err error
 		filterMap, err = filterpkg.ToMap(filter)
 		if err != nil {
 			return nil, err
 		}
 	}
+	return addFilterMap(db, stmt, filterMap, opts)
+}
 
+func addFilterMap(db *gorm.DB, stmt *gorm.Statement, filterMap map[string]any, opts *options) (*gorm.DB, error) {
 	expr, err := buildFilterExpr(stmt, filterMap, opts)
 	if err != nil {
 		return nil, err
@@ -399,6 +411,7 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 			if fold {
 				str = strings.ToLower(str)
 			}
+			str = likeEscaper.Replace(str)
 			pattern := str
 			switch op {
 			case "Contains":
@@ -408,7 +421,7 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 			case "EndsWith":
 				pattern = "%" + str
 			}
-			expr = clause.Like{Column: column, Value: pattern}
+			expr = clause.Expr{SQL: "? LIKE ? ESCAPE '!'", Vars: []any{column, pattern}}
 
 		default:
 			return nil, errors.Errorf("unknown operator %s for field %q", op, fieldName)
@@ -472,7 +485,11 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 
 	subQuery := stmt.DB.Session(&gorm.Session{NewDB: true}).Model(relatedModelInstance)
 
-	subQuery, err := addFilter(subQuery, filter, opts)
+	subStmt := &gorm.Statement{DB: subQuery}
+	if err := subStmt.Parse(relatedModelInstance); err != nil {
+		return nil, errors.Wrap(err, "parse schema with db")
+	}
+	subQuery, err := addFilterMap(subQuery, subStmt, filter, opts)
 	if err != nil {
 		return nil, err
 	}

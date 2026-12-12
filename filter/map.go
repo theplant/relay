@@ -16,10 +16,34 @@ var jsoniterForFilter = jsoniter.Config{
 	TagKey:                 TagKey,
 }.Froze()
 
-// ToMap converts a filter to a map[string]any.
-func ToMap(v any) (map[string]any, error) {
+// Map is a filter map whose keys were produced by server code: ToMap from a typed
+// filter struct, Transform, or protofilter.ToMap from a proto message. gormfilter.Scope
+// accepts a Map but refuses a plain map[string]any, because a map decoded straight from a
+// client can name any column of the model, including ones the API never returns.
+// Convert with Map(m) only when the server built every key of m itself.
+type Map map[string]any
+
+// ToMapOption configures ToMap.
+type ToMapOption func(*toMapOptions)
+
+type toMapOptions struct {
+	complexityLimits *ComplexityLimits
+}
+
+// WithComplexityLimits replaces the DefaultLimits ToMap checks against; nil turns the check off.
+func WithComplexityLimits(limits *ComplexityLimits) ToMapOption {
+	return func(o *toMapOptions) { o.complexityLimits = limits }
+}
+
+// ToMap converts a filter to a Map. A typed filter usually comes straight from a
+// client, so it is checked against DefaultLimits unless WithComplexityLimits says otherwise.
+func ToMap(v any, opts ...ToMapOption) (Map, error) {
 	if v == nil {
 		return nil, nil
+	}
+	options := &toMapOptions{complexityLimits: DefaultLimits}
+	for _, opt := range opts {
+		opt(options)
 	}
 	data, err := jsoniterForFilter.Marshal(v)
 	if err != nil {
@@ -30,7 +54,10 @@ func ToMap(v any) (map[string]any, error) {
 		return nil, errors.Wrap(err, "unmarshal filter to map")
 	}
 	prune(filterMap)
-	return filterMap, nil
+	if err := CheckComplexity(filterMap, options.complexityLimits); err != nil {
+		return nil, err
+	}
+	return Map(filterMap), nil
 }
 
 // Prune recursively removes nil values, empty slices, and empty nested maps.
