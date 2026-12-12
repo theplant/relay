@@ -92,6 +92,12 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	}
 
 	orderBy := req.OrderBy
+	for _, o := range orderBy {
+		// The finders sort descending only for OrderDirectionDesc; an empty direction is ascending.
+		if o.Direction != "" && o.Direction != OrderDirectionAsc && o.Direction != OrderDirectionDesc {
+			return nil, errors.Errorf("invalid order direction %q for field %q", o.Direction, o.Field)
+		}
+	}
 	if len(orderBy) > 0 {
 		dups := lo.FindDuplicatesBy(orderBy, func(item Order) string {
 			return item.Field
