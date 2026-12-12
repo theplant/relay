@@ -3,15 +3,16 @@ package protofilter
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"sync"
 
 	lru "github.com/hashicorp/golang-lru/v2"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
-	"github.com/sunfmin/reflectutils"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
 	"github.com/theplant/relay/filter"
 	"github.com/theplant/relay/protorelay"
@@ -111,8 +112,9 @@ var (
 )
 
 type typeCacheKey struct {
-	modelType reflect.Type
-	keyPath   string
+	// The descriptor's full name, not the Go type: every dynamicpb message shares one.
+	message protoreflect.FullName
+	keyPath string
 }
 
 type typeInfo struct {
@@ -134,14 +136,55 @@ func getTypeInfoCache() *lru.Cache[typeCacheKey, *typeInfo] {
 	return typeInfoCache
 }
 
-func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string) *typeInfo {
+// fieldGoType finds the field a key path names through the message descriptor, which
+// also sees oneof members (a Go struct holds those behind an interface). It returns
+// the Go type of an enum field, or of a list of enums, and nil otherwise.
+func fieldGoType(md protoreflect.MessageDescriptor, segments filter.KeyPath) reflect.Type {
+	var fd protoreflect.FieldDescriptor
+	for _, seg := range segments {
+		if strings.HasPrefix(seg, "[") {
+			continue
+		}
+		if fd != nil {
+			if fd.Message() == nil {
+				return nil
+			}
+			md = fd.Message()
+		}
+		fd = nil
+		fields := md.Fields()
+		for i := range fields.Len() {
+			if filter.Capitalize(fields.Get(i).JSONName()) == seg {
+				fd = fields.Get(i)
+				break
+			}
+		}
+		if fd == nil {
+			return nil
+		}
+	}
+	if fd == nil || fd.Enum() == nil {
+		return nil
+	}
+	et, err := protoregistry.GlobalTypes.FindEnumByName(fd.Enum().FullName())
+	if err != nil {
+		return nil
+	}
+	t := reflect.TypeOf(et.New(0))
+	if fd.IsList() {
+		return reflect.SliceOf(t)
+	}
+	return t
+}
+
+func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *typeInfo {
 	if model == nil || keyPath == "" {
 		return nil
 	}
 
 	key := typeCacheKey{
-		modelType: modelType,
-		keyPath:   keyPath,
+		message: model.ProtoReflect().Descriptor().FullName(),
+		keyPath: keyPath,
 	}
 
 	cache := getTypeInfoCache()
@@ -150,7 +193,7 @@ func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string) *t
 	}
 
 	info := &typeInfo{}
-	info.fieldType = reflectutils.GetType(model, keyPath)
+	info.fieldType = fieldGoType(model.ProtoReflect().Descriptor(), segments)
 
 	if info.fieldType != nil {
 		info.isSlice = info.fieldType.Kind() == reflect.Slice
@@ -168,11 +211,6 @@ func getTypeInfo(modelType reflect.Type, model proto.Message, keyPath string) *t
 }
 
 func buildDefaultTransform(model proto.Message) filter.TransformFunc {
-	var modelType reflect.Type
-	if model != nil {
-		modelType = reflect.TypeOf(model)
-	}
-
 	return func(input *filter.TransformInput) (*filter.TransformOutput, error) {
 		outputKey := input.KeyPath.Last()
 		outputValue := input.Value
@@ -182,7 +220,7 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 		}
 
 		keyPath := input.KeyPath.String()
-		info := getTypeInfo(modelType, model, keyPath)
+		info := getTypeInfo(model, keyPath, input.KeyPath)
 		if info == nil || info.fieldType == nil {
 			return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 		}
