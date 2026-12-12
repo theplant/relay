@@ -830,3 +830,28 @@ func TestProductService_ListProducts(t *testing.T) {
 	// step1, _ := protofilter.ToMap(filter, protofilter.WithTransformHook(hook1))
 	// step2, _ := filter.Transform(step1, transformer)
 }
+
+func TestParsePagination(t *testing.T) {
+	orderBy := []relay.Order{{Field: "ID", Direction: relay.OrderDirectionAsc}}
+
+	t.Run("nil pagination", func(t *testing.T) {
+		req := protorelay.ParsePagination[*Product](nil, orderBy...)
+		require.NotNil(t, req)
+		assert.Equal(t, orderBy, req.OrderBy)
+		assert.Nil(t, req.After)
+		assert.Nil(t, req.Before)
+		assert.Nil(t, req.First)
+		assert.Nil(t, req.Last)
+	})
+
+	t.Run("fields are copied", func(t *testing.T) {
+		req := protorelay.ParsePagination[*Product](&relayv1.Pagination{
+			After: lo.ToPtr("a"),
+			First: lo.ToPtr[int32](10),
+		}, orderBy...)
+		assert.Equal(t, lo.ToPtr("a"), req.After)
+		assert.Nil(t, req.Before)
+		assert.Equal(t, lo.ToPtr(10), req.First)
+		assert.Nil(t, req.Last)
+	})
+}
