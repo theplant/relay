@@ -62,5 +62,5 @@ func TestToMapKeepsASetOneof(t *testing.T) {
 	assert.Equal(t, map[string]any{
 		"Name": map[string]any{"Eq": ""},
 		"Id":   map[string]any{"Eq": "x"},
-	}, m)
+	}, map[string]any(m))
 }
