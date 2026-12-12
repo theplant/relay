@@ -1,0 +1,66 @@
+package protofilter_test
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/theplant/relay/filter/protofilter"
+	testdatav1 "github.com/theplant/relay/protorelay/testdata/gen/testdata/v1"
+)
+
+// A oneof member can be set while holding nothing. Pruning it would drop the
+// condition around it, and under a Not that widens the result.
+func TestToMapRefusesAnEmptyOneof(t *testing.T) {
+	tests := []struct {
+		name string
+		in   *testdatav1.OneofFilter
+	}{
+		{
+			name: "oneof member set to a nil message, in an Or under a Not",
+			in: &testdatav1.OneofFilter{Not: &testdatav1.OneofFilter{Or: []*testdatav1.OneofFilter{
+				{Field: &testdatav1.OneofFilter_Name{}},
+				{Id: &testdatav1.OneofFilter_IDFilter{Op: &testdatav1.OneofFilter_IDFilter_Eq{Eq: "x"}}},
+			}}},
+		},
+		{
+			name: "oneof member set to a nil message under a Not",
+			in:   &testdatav1.OneofFilter{Not: &testdatav1.OneofFilter{Field: &testdatav1.OneofFilter_Name{Name: nil}}},
+		},
+		{
+			name: "field filter whose oneof is a typed nil",
+			in: &testdatav1.OneofFilter{Not: &testdatav1.OneofFilter{
+				Id: &testdatav1.OneofFilter_IDFilter{Op: (*testdatav1.OneofFilter_IDFilter_Eq)(nil)},
+			}},
+		},
+		{
+			name: "oneof member set to an empty message",
+			in:   &testdatav1.OneofFilter{Field: &testdatav1.OneofFilter_Name{Name: &testdatav1.OneofFilter_NameFilter{}}},
+		},
+		{
+			name: "empty In inside a oneof member",
+			in: &testdatav1.OneofFilter{Field: &testdatav1.OneofFilter_Name{Name: &testdatav1.OneofFilter_NameFilter{
+				In: []string{},
+			}}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, err := protofilter.ToMap(tt.in)
+			require.Error(t, err, "got %v", m)
+		})
+	}
+}
+
+func TestToMapKeepsASetOneof(t *testing.T) {
+	m, err := protofilter.ToMap(&testdatav1.OneofFilter{
+		Field: &testdatav1.OneofFilter_Name{Name: &testdatav1.OneofFilter_NameFilter{Eq: new(string)}},
+		Id:    &testdatav1.OneofFilter_IDFilter{Op: &testdatav1.OneofFilter_IDFilter_Eq{Eq: "x"}},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{
+		"Name": map[string]any{"Eq": ""},
+		"Id":   map[string]any{"Eq": "x"},
+	}, m)
+}

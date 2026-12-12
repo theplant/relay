@@ -66,6 +66,9 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	if err := rejectEmptyLists(reflect.ValueOf(protoFilter), ""); err != nil {
 		return nil, err
 	}
+	if err := rejectEmptyMessages(protoFilter); err != nil {
+		return nil, err
+	}
 
 	// Stage 1: Convert proto message to camelCase map (no transformations)
 	camelCaseMap, err := toRawMap(protoFilter)
@@ -154,6 +157,53 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			}
 			if hollow(f.Index(j)) {
 				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", p)
+			}
+		}
+	}
+	return nil
+}
+
+// rejectEmptyMessages refuses a message that is set but holds nothing, as protojson
+// sees it: it writes such a message as {}. This catches what Go reflection does not
+// see as empty, such as a oneof member set to a nil message or a typed-nil oneof.
+func rejectEmptyMessages(protoFilter proto.Message) error {
+	data, err := protojson.Marshal(protoFilter)
+	if err != nil {
+		return errors.Wrap(err, "marshal proto to json")
+	}
+	var v any
+	if err := json.Unmarshal(data, &v); err != nil {
+		return errors.Wrap(err, "unmarshal json")
+	}
+	return rejectEmptyObjects(v, "")
+}
+
+func rejectEmptyObjects(v any, path string) error {
+	switch v := v.(type) {
+	case map[string]any:
+		for k, child := range v {
+			key := filter.Capitalize(k)
+			if operatorFields[key] {
+				continue
+			}
+			p := key
+			if path != "" {
+				p = path + "." + key
+			}
+			if m, ok := child.(map[string]any); ok && len(m) == 0 {
+				return errors.Errorf("field %q filter has no operators specified; leave it unset to not filter", p)
+			}
+			if err := rejectEmptyObjects(child, p); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, item := range v {
+			if m, ok := item.(map[string]any); ok && len(m) == 0 {
+				return errors.Errorf("filter %s has an empty item, which is true for every row; remove it", path)
+			}
+			if err := rejectEmptyObjects(item, path); err != nil {
+				return err
 			}
 		}
 	}
