@@ -14,7 +14,11 @@ import (
 )
 
 // ParsePagination parses a proto pagination to a paginate request.
+// A nil pagination (the field omitted from the request) means no pagination arguments.
 func ParsePagination[T any](p *relayv1.Pagination, orderBy ...relay.Order) *relay.PaginateRequest[T] {
+	if p == nil {
+		p = &relayv1.Pagination{}
+	}
 	return &relay.PaginateRequest[T]{
 		OrderBy: orderBy,
 		After:   p.After,
