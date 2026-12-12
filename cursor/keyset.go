@@ -3,6 +3,7 @@ package cursor
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
@@ -152,12 +153,19 @@ func DecodeKeysetCursor(cursor string, keys []string) (map[string]any, error) {
 		}
 	}
 	for k, v := range m {
+		switch v.(type) {
+		case []any, map[string]any:
+			// An order-by field holds a single value; anything else would only fail in the database.
+			return nil, errors.Errorf("invalid cursor: key %q must hold a single value", k)
+		}
 		n, ok := v.(json.Number)
 		if !ok {
 			continue
 		}
 		if i, err := n.Int64(); err == nil {
 			m[k] = i
+		} else if u, err := strconv.ParseUint(n.String(), 10, 64); err == nil {
+			m[k] = u
 		} else if f, err := n.Float64(); err == nil {
 			m[k] = f
 		} else {

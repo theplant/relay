@@ -60,7 +60,9 @@ func EnsureLimits[T any](defaultLimit, maxLimit int) func(next Paginator[T]) Pag
 	}
 	return func(next Paginator[T]) Paginator[T] {
 		return PaginatorFunc[T](func(ctx context.Context, req *PaginateRequest[T]) (*Connection[T], error) {
-			ensureLimits(req, defaultLimit, maxLimit)
+			if req != nil { // paginate rejects a nil request
+				ensureLimits(req, defaultLimit, maxLimit)
+			}
 			return next.Paginate(context.WithValue(ctx, ctxKeyLimitsEnsured{}, true), req)
 		})
 	}
@@ -69,7 +71,9 @@ func EnsureLimits[T any](defaultLimit, maxLimit int) func(next Paginator[T]) Pag
 func EnsurePrimaryOrderBy[T any](primaryOrderBy ...Order) func(next Paginator[T]) Paginator[T] {
 	return func(next Paginator[T]) Paginator[T] {
 		return PaginatorFunc[T](func(ctx context.Context, req *PaginateRequest[T]) (*Connection[T], error) {
-			req.OrderBy = AppendPrimaryOrderBy(req.OrderBy, primaryOrderBy...)
+			if req != nil { // paginate rejects a nil request
+				req.OrderBy = AppendPrimaryOrderBy(req.OrderBy, primaryOrderBy...)
+			}
 			return next.Paginate(ctx, req)
 		})
 	}

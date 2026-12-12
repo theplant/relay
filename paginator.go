@@ -240,7 +240,11 @@ func New[T any](applyCursorsFunc ApplyCursorsFunc[T], hooks ...func(next Paginat
 		if cursorHook != nil {
 			applyCursors = cursorHook(applyCursors)
 		}
-		if req != nil && !limitsEnsured(ctx) {
+		if limitsEnsured(ctx) {
+			// The mark is for this paginator only: another paginator called with this
+			// context (from a node processor, say) must apply its own limits.
+			ctx = context.WithValue(ctx, ctxKeyLimitsEnsured{}, false)
+		} else if req != nil {
 			// A paginator without EnsureLimits must not let a client fetch the whole table.
 			// Unlike EnsureLimits, a negative value is left for paginate to reject.
 			applyDefaultLimits(req)
