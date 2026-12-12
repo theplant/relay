@@ -481,6 +481,16 @@ filterMap, err := protofilter.ToMap(
 // Proto generates "CategoryId" → Converts to "CategoryID"
 ```
 
+Order fields work the same way. By default `protorelay.ParseOrderBy` turns `PRODUCT_ORDER_FIELD_CATEGORY_ID` into `CategoryId`; a model that follows Go naming passes the same conversion:
+
+```go
+orderBy, err := protorelay.ParseOrderBy(req.OrderBy, defaultOrderBy,
+    protorelay.WithOrderFieldName(filter.SmartPascalCase),
+)
+```
+
+`filter.SmartPascalCase` upper-cases only the initialisms in `filter.Initialisms` (ID, URL, API...). For a name it does not cover, pass your own function.
+
 ### Implementation Example
 
 For a complete implementation of a gRPC service using `relay`, refer to the `ProductService.ListProducts` method:
