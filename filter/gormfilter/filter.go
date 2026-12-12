@@ -41,6 +41,16 @@ type options struct {
 
 type Option func(*options)
 
+// WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
+// This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
+// likeEscaper makes % and _ in the input match literally. The escape character is
+// named in the SQL (ESCAPE '!') because databases disagree on a default: SQLite has
+// none, and MySQL reads a backslash in a string literal as its own escape.
+var likeEscaper = strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`)
+
+// globEscaper makes GLOB's wildcards match literally by putting each in brackets.
+var globEscaper = strings.NewReplacer(`*`, `[*]`, `?`, `[?]`, `[`, `[[]`)
+
 // WithComplexityLimits replaces the filter.DefaultLimits a typed filter is checked
 // against when it is passed to Scope; nil turns the check off. Use nil only for a
 // filter the server built itself, such as an In over a long list of its own IDs.
@@ -51,8 +61,6 @@ func WithComplexityLimits(limits *filterpkg.ComplexityLimits) Option {
 	}
 }
 
-// WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
-// This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
 func WithDisableBelongsTo() Option {
 	return func(o *options) {
 		o.disableBelongsTo = true
@@ -223,6 +231,33 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 		db = db.Where(expr)
 	}
 	return db, nil
+}
+
+// patternMatchExpr builds Contains, StartsWith and EndsWith as a literal match.
+// Without Fold the match is case-sensitive: SQLite's LIKE ignores ASCII case, so it
+// uses GLOB there, and MySQL's default collations ignore case, so the pattern is
+// also compared as binary there. Every other database, PostgreSQL included, uses LIKE.
+func patternMatchExpr(dialect string, column any, op, str string, fold bool) clause.Expression {
+	wrap := func(escaped, any string) string {
+		switch op {
+		case "Contains":
+			return any + escaped + any
+		case "StartsWith":
+			return escaped + any
+		default: // EndsWith
+			return any + escaped
+		}
+	}
+	if !fold && dialect == "sqlite" {
+		return clause.Expr{SQL: "? GLOB ?", Vars: []any{column, wrap(globEscaper.Replace(str), "*")}}
+	}
+	pattern := wrap(likeEscaper.Replace(str), "%")
+	if !fold && dialect == "mysql" {
+		// The plain LIKE lets MySQL use an index range scan for StartsWith; the binary
+		// one alone would scan the whole index.
+		return clause.Expr{SQL: "(? LIKE ? ESCAPE '!' AND ? LIKE CAST(? AS BINARY) ESCAPE '!')", Vars: []any{column, pattern, column, pattern}}
+	}
+	return clause.Expr{SQL: "? LIKE ? ESCAPE '!'", Vars: []any{column, pattern}}
 }
 
 func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *options) (clause.Expression, error) {
@@ -430,16 +465,8 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 			if fold {
 				str = strings.ToLower(str)
 			}
-			pattern := str
-			switch op {
-			case "Contains":
-				pattern = "%" + str + "%"
-			case "StartsWith":
-				pattern = str + "%"
-			case "EndsWith":
-				pattern = "%" + str
-			}
-			expr = clause.Like{Column: column, Value: pattern}
+			// stmt.Name() is the dialector's name (postgres, mysql, sqlite, ...).
+			expr = patternMatchExpr(stmt.Name(), column, op, str, fold)
 
 		default:
 			return nil, errors.Errorf("unknown operator %s for field %q", op, fieldName)
@@ -519,19 +546,28 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 	subQuery.Statement.Dialector = &questionMarkDialector{Dialector: originalDialector}
 
 	var localColumn, subQueryColumn clause.Column
+	var localField, subQueryField *schema.Field
 
 	switch rel.Type {
 	case schema.BelongsTo:
 		// BelongsTo: foreign key is in current table, primary key is in related table
 		// Query: current_table.foreign_key IN (SELECT related_table.primary_key WHERE ...)
-		localColumn = clause.Column{Table: stmt.Table, Name: foreignKey.DBName}
-		subQueryColumn = clause.Column{Table: clause.CurrentTable, Name: referencedKey.DBName}
+		localField, subQueryField = foreignKey, referencedKey
 
 	case schema.HasOne:
 		// HasOne: primary key is in current table, foreign key is in related table
 		// Query: current_table.primary_key IN (SELECT related_table.foreign_key WHERE ...)
-		localColumn = clause.Column{Table: stmt.Table, Name: referencedKey.DBName}
-		subQueryColumn = clause.Column{Table: clause.CurrentTable, Name: foreignKey.DBName}
+		localField, subQueryField = referencedKey, foreignKey
+	}
+	localColumn = clause.Column{Table: stmt.Table, Name: localField.DBName}
+	subQueryColumn = clause.Column{Table: clause.CurrentTable, Name: subQueryField.DBName}
+
+	// A relationship filter means "a related row exists and matches", so it must be
+	// plainly true or false. A NULL on either side of IN makes it unknown instead:
+	// one NULL in the subquery empties every NOT IN, and a NULL local key drops the
+	// row from any NOT around the filter.
+	if !neverNull(subQueryField) {
+		subQuery = subQuery.Where(clause.Neq{Column: subQueryColumn, Value: nil})
 	}
 
 	dryRunStmt := subQuery.
@@ -544,8 +580,13 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 			SQL:  dryRunStmt.SQL.String(),
 			Vars: dryRunStmt.Vars,
 		},
-		LocalColumn: localColumn,
+		LocalColumn:   localColumn,
+		LocalNullable: !neverNull(localField),
 	}, nil
+}
+
+func neverNull(f *schema.Field) bool {
+	return f.PrimaryKey || f.NotNull
 }
 
 // questionMarkDialector wraps any dialector to always use ? placeholders
@@ -561,18 +602,37 @@ func (d *questionMarkDialector) BindVarTo(writer clause.Writer, stmt *gorm.State
 type RelationshipInExpr struct {
 	clause.Expr
 	LocalColumn clause.Column
+	// LocalNullable says LocalColumn can be NULL; the expression then checks for it
+	// so that it stays true or false and never unknown.
+	LocalNullable bool
 }
 
 func (in *RelationshipInExpr) Build(builder clause.Builder) {
+	if in.LocalNullable {
+		_ = builder.WriteByte('(')
+		builder.WriteQuoted(in.LocalColumn)
+		_, _ = builder.WriteString(" IS NOT NULL AND ")
+	}
 	builder.WriteQuoted(in.LocalColumn)
 	_, _ = builder.WriteString(" IN (")
 	in.Expr.Build(builder)
 	_ = builder.WriteByte(')')
+	if in.LocalNullable {
+		_ = builder.WriteByte(')')
+	}
 }
 
 func (in *RelationshipInExpr) NegationBuild(builder clause.Builder) {
+	if in.LocalNullable {
+		_ = builder.WriteByte('(')
+		builder.WriteQuoted(in.LocalColumn)
+		_, _ = builder.WriteString(" IS NULL OR ")
+	}
 	builder.WriteQuoted(in.LocalColumn)
 	_, _ = builder.WriteString(" NOT IN (")
 	in.Expr.Build(builder)
 	_ = builder.WriteByte(')')
+	if in.LocalNullable {
+		_ = builder.WriteByte(')')
+	}
 }

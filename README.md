@@ -252,7 +252,7 @@ The filter package provides the following types and operators:
 - `Eq`, `Neq`: Equal / Not equal
 - `Lt`, `Lte`, `Gt`, `Gte`: Less than, Less than or equal, Greater than, Greater than or equal
 - `In`, `NotIn`: In / Not in array
-- `Contains`, `StartsWith`, `EndsWith`: String pattern matching
+- `Contains`, `StartsWith`, `EndsWith`: Literal substring / prefix / suffix match (`%` and `_` in the value are not wildcards)
 - `Fold`: Case-insensitive comparison (works with all string operators)
 - `IsNull`: Null check
 
@@ -282,6 +282,8 @@ The filter package provides the following types and operators:
 Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
 
 An empty `In` or `Or` is an error, and so is a field filter left with no operator; a nil list next to another operator is silently dropped. See [A nil `In` or `Or` is not "none of these"](#a-nil-in-or-or-is-not-none-of-these) before you build a filter in server code.
+
+The `*gorm.DB` you hand to relay must not end in a top-level `Or`. GORM writes `Where(a).Or(b)` followed by more conditions as `a OR b AND ...`, so the filter and the cursor would only apply to `b`. Group it instead: `db.Where(db.Where(a).Or(b))`.
 
 ### A nil `In` or `Or` is not "none of these"
 
@@ -317,14 +319,26 @@ db.Scopes(gormfilter.Scope(&UserFilter{ID: &filter.ID{In: ids, Neq: &self}})).Fi
 db.Where("id IN ?", ids).Scopes(gormfilter.Scope(clientFilter)).Find(&users)
 ```
 
+`filter.Transform` checks its output too, because a hook can rename or skip keys. A field filter a hook leaves empty (for example, after moving its condition to a sibling key) is dropped; an `And` / `Or` item, a `Not`, or the whole filter left with no condition is an error.
+
 When the restriction has to travel in a request to another service and you cannot reach its `db`, send it as the only operator of its field filter, so that an empty list is refused on the other side, or check the list yourself and do not send the request.
 
 ### NULL Handling
+
+Operators follow SQL: a comparison with a NULL column is neither true nor false, so `Neq`, `NotIn` and a `Not` around a comparison all leave rows with a NULL in that column out. Use `IsNull` to select them.
+
+A relationship filter is different: it means "a related row exists and matches", which is always true or false. `Not: {Company: {...}}` therefore includes rows that have no company.
 
 Keyset pagination can order by a nullable column. NULL rows come where the database puts them (after every value on PostgreSQL, before every value on MySQL and SQLite). Only a field whose Go type can hold NULL (a pointer, `sql.NullString` and the like) and that is not tagged `not null` gets the extra `OR column IS NULL` in its cursor condition; a plain `string` or `time.Time` field keeps a bare comparison.
 
 > [!WARNING]
 > **Ordering by a column that holds NULL through a plain `string`, `int` or `time.Time` field loses those rows without an error.** GORM reads the NULL as `""` (or `0`, or the zero time), the cursor carries that value, and the next page asks for `name > ''`, which no NULL row satisfies. relay cannot tell a NULL from the zero value at that point. If a column you let callers order by can be NULL, give its field a pointer or `sql.Null*` type, or make the column `NOT NULL`.
+
+### Database Support
+
+relay is tested against PostgreSQL. `Contains`, `StartsWith` and `EndsWith` behave the same on PostgreSQL, MySQL and SQLite: they match literally, and are case-sensitive unless `Fold` is set. On SQLite they use `GLOB` and on MySQL a binary comparison, because both databases' `LIKE` ignores case by default.
+
+On MySQL, `Eq`, `Neq`, `In` and `NotIn` still follow the column's collation, which ignores case by default; use a case-sensitive collation (such as `utf8mb4_bin`) on columns that need exact comparison.
 
 ### Logical Combinations
 

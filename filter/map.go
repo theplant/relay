@@ -5,6 +5,7 @@ import (
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
+	"github.com/samber/lo"
 )
 
 // TagKey is the tag key used to marshal and unmarshal filter to and from map[string]any.
@@ -65,7 +66,7 @@ func ToMap(v any, opts ...ToMapOption) (Map, error) {
 		return nil, errors.Wrap(err, "unmarshal filter to map")
 	}
 	restoreNumbers(filterMap)
-	if err := pruneFilter(filterMap, ""); err != nil {
+	if err := pruneFilter(filterMap, "", false); err != nil {
 		return nil, err
 	}
 	if err := CheckComplexity(filterMap, options.complexityLimits); err != nil {
@@ -109,26 +110,32 @@ func restoreNumbers(v any) any {
 //     And or Or item. Dropping it would drop the condition around it too, and under
 //     a Not that turns "match nothing" into "match everything".
 //
+// With dropEmptyFields, a field or relationship filter that holds no condition is
+// dropped instead of refused; Transform uses it for its output, where a hook may
+// have moved a field's condition elsewhere. An empty Not or And/Or item is still
+// refused. Keys match in any case (in, In, not_in, NotIn).
+//
 // The root map may end up empty: that is no filter. Operator values are not filters
 // and are left as they are.
-func pruneFilter(m map[string]any, path string) error {
+func pruneFilter(m map[string]any, path string, dropEmptyFields bool) error {
 	for k, v := range m {
 		p := k
 		if path != "" {
 			p = path + "." + k
 		}
+		name := pascalKey(k)
 		switch val := v.(type) {
 		case nil:
 			delete(m, k)
 		case []any:
 			if len(val) == 0 {
-				if k == "In" || k == "Or" {
+				if name == "In" || name == "Or" {
 					return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
 				}
 				delete(m, k)
 				continue
 			}
-			if operatorKeys[k] {
+			if operatorKeys[name] {
 				continue
 			}
 			for _, item := range val {
@@ -136,7 +143,7 @@ func pruneFilter(m map[string]any, path string) error {
 				if !ok {
 					continue // gormfilter refuses it with a clearer message
 				}
-				if err := pruneFilter(sub, p); err != nil {
+				if err := pruneFilter(sub, p, dropEmptyFields); err != nil {
 					return err
 				}
 				if !holdsCondition(sub) {
@@ -144,13 +151,17 @@ func pruneFilter(m map[string]any, path string) error {
 				}
 			}
 		case map[string]any:
-			if operatorKeys[k] {
+			if operatorKeys[name] {
 				continue
 			}
-			if err := pruneFilter(val, p); err != nil {
+			if err := pruneFilter(val, p, dropEmptyFields); err != nil {
 				return err
 			}
 			if !holdsCondition(val) {
+				if dropEmptyFields && name != "Not" {
+					delete(m, k)
+					continue
+				}
 				return errors.Errorf("field %q filter has no operators specified; leave it nil to not filter", p)
 			}
 		}
@@ -162,11 +173,17 @@ func pruneFilter(m map[string]any, path string) error {
 // a modifier, not a condition.
 func holdsCondition(m map[string]any) bool {
 	for k := range m {
-		if k != "Fold" {
+		if pascalKey(k) != "Fold" {
 			return true
 		}
 	}
 	return false
+}
+
+// pascalKey spells an operator or logical key the way a typed filter does, so
+// maps with camelCase or snake_case keys are checked the same way.
+func pascalKey(k string) string {
+	return lo.PascalCase(k)
 }
 
 // operatorKeys are the keys whose values are operands, not nested filters.
