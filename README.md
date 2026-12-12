@@ -327,6 +327,8 @@ Keyset pagination can order by a nullable column. NULL rows come where the datab
 
 relay is tested against PostgreSQL. `Contains`, `StartsWith` and `EndsWith` behave the same on PostgreSQL, MySQL and SQLite: they match literally, and are case-sensitive unless `Fold` is set. On SQLite they use `GLOB` and on MySQL a binary comparison, because both databases' `LIKE` ignores case by default.
 
+On MySQL, `Eq`, `Neq`, `In` and `NotIn` still follow the column's collation, which ignores case by default; use a case-sensitive collation (such as `utf8mb4_bin`) on columns that need exact comparison.
+
 ### Logical Combinations
 
 Filters support `And`, `Or`, and `Not` logical operators:
