@@ -2,6 +2,7 @@ package cursor
 
 import (
 	"context"
+	"math"
 	"strconv"
 
 	"github.com/pkg/errors"
@@ -61,6 +62,9 @@ func NewOffsetAdapter[T any](finder OffsetFinder[T]) relay.ApplyCursorsFunc[T] {
 		limit, skip := req.Limit, 0
 		if after != nil {
 			skip = *after + 1
+			if skip < 0 { // after is math.MaxInt: nothing follows it
+				skip = math.MaxInt
+			}
 		}
 		if before != nil {
 			rangeLen := *before - skip
