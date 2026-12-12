@@ -2,6 +2,7 @@ package cursor
 
 import (
 	"context"
+	"encoding/json"
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
@@ -84,6 +85,8 @@ var jsoniterForKeyset = jsoniter.Config{
 	SortMapKeys:            true,
 	ValidateJsonRawMessage: true,
 	TagKey:                 KeysetTagKey,
+	// Numbers decode as json.Number so IDs above 2^53 survive the round trip.
+	UseNumber: true,
 }.Froze()
 
 func JSONMarshal(v any) ([]byte, error) {
@@ -146,6 +149,19 @@ func DecodeKeysetCursor(cursor string, keys []string) (map[string]any, error) {
 	for _, k := range keys {
 		if _, ok := m[k]; !ok {
 			return nil, errors.Errorf("required key %q not found in cursor", k)
+		}
+	}
+	for k, v := range m {
+		n, ok := v.(json.Number)
+		if !ok {
+			continue
+		}
+		if i, err := n.Int64(); err == nil {
+			m[k] = i
+		} else if f, err := n.Float64(); err == nil {
+			m[k] = f
+		} else {
+			return nil, errors.Wrapf(err, "invalid number for key %q in cursor", k)
 		}
 	}
 	return m, nil
