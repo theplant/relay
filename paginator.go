@@ -242,6 +242,8 @@ func New[T any](applyCursorsFunc ApplyCursorsFunc[T], hooks ...func(next Paginat
 		cursorHook := CursorHookFromContext[T](ctx)
 		if cursorHook != nil {
 			applyCursors = cursorHook(applyCursors)
+			// Like the limits mark below, the hook is for this paginator only.
+			ctx = context.WithValue(ctx, ctxCursorHook{}, nil)
 		}
 		if limitsEnsured(ctx) {
 			// The mark is for this paginator only: another paginator called with this
