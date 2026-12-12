@@ -270,6 +270,10 @@ The filter package provides the following types and operators:
 - `In`, `NotIn`: In / Not in array
 - `IsNull`: Null check
 
+### Accepted Inputs and Limits
+
+Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
+
 ### Logical Combinations
 
 Filters support `And`, `Or`, and `Not` logical operators:
