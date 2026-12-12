@@ -212,6 +212,11 @@ func computedSplitScan(tx *gorm.DB, dest any, computedColumns map[string]clause.
 		alias := ComputedFieldToColumnAlias(field)
 		aliasToField[alias] = field
 		computedSplitColumns[alias] = func(columnType *sql.ColumnType) any {
+			// float64 would round a NUMERIC and break keyset cursors on it; keep its exact
+			// digits as a string, as MySQL's DECIMAL already arrives.
+			if columnType.DatabaseTypeName() == "NUMERIC" {
+				return reflect.TypeOf("")
+			}
 			return columnType.ScanType()
 		}
 	}

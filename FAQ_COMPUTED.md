@@ -372,6 +372,8 @@ OrderBy: []relay.Order{
 }
 ```
 
+A computed value arrives as the driver's scan type for the column (`int32`, `float64`, `string`, ...). A PostgreSQL `NUMERIC` arrives as a `string` holding its exact digits (MySQL's `DECIMAL` already does), because a `float64` would round it and break keyset cursors on it. If `price` is a `NUMERIC` column, `price * (1 - discount_rate)` is a `NUMERIC` too: parse the string, or cast the expression to `float8` when rounding is acceptable.
+
 **Result:**
 
 - `Priority` appears in cursor (via `WithComputedResult` and is in OrderBy)
