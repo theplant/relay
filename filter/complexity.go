@@ -36,8 +36,7 @@ var (
 		MaxLogicalOperators: 5,
 		MaxLogicalDepth:     2,
 		MaxOrBranches:       3,
-		// No MaxListLength: servers already pass long ID lists through filters checked
-		// against DefaultLimits. Use StrictLimits or RelaxedLimits to limit it.
+		MaxListLength:       100,
 	}
 
 	// StrictLimits provides tighter limits for security-sensitive contexts.
