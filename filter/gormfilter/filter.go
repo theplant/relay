@@ -214,6 +214,9 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 	case filterpkg.Map:
 		filterMap = normalizeFilterMap(map[string]any(f)).(map[string]any)
 	case map[string]any:
+		if f == nil {
+			return db, nil // names no column
+		}
 		// Keys of a plain map may come straight from a client and name any column.
 		return nil, errors.New("plain map[string]any filter refused: build it with filter.ToMap or protofilter.ToMap, or convert a map whose keys the server built with filter.Map(m)")
 	default:

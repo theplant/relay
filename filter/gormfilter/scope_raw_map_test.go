@@ -26,3 +26,13 @@ func TestScopeRefusesPlainMap(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, dryRun(m))
 }
+
+// A nil plain map names no column, so it means no filter, as it did before plain maps
+// were refused: a request with no filter often leaves such a variable nil.
+func TestScopeTreatsNilPlainMapAsNoFilter(t *testing.T) {
+	var noFilter map[string]any
+	stmt := db.Session(&gorm.Session{DryRun: true}).Model(&User{}).Scopes(gormfilter.Scope(noFilter)).Find(&[]*User{})
+	require.NoError(t, stmt.Error)
+	plain := db.Session(&gorm.Session{DryRun: true}).Model(&User{}).Find(&[]*User{})
+	require.Equal(t, plain.Statement.SQL.String(), stmt.Statement.SQL.String())
+}
