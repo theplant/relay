@@ -6,7 +6,6 @@ import (
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
-	"github.com/samber/lo"
 )
 
 // TagKey is the tag key used to marshal and unmarshal filter to and from map[string]any.
@@ -188,12 +187,6 @@ func holdsCondition(m map[string]any) bool {
 		}
 	}
 	return false
-}
-
-// pascalKey spells an operator or logical key the way a typed filter does, so
-// maps with camelCase or snake_case keys are checked the same way.
-func pascalKey(k string) string {
-	return lo.PascalCase(k)
 }
 
 // operatorKeys are the keys whose values are operands, not nested filters.
