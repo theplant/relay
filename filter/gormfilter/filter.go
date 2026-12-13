@@ -541,9 +541,10 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 		return nil, err
 	}
 
-	// Wrap the dialector to use ? placeholders for database-agnostic SQL generation
+	// Render the subquery with a mark for each bound value; Build puts the values back
+	// through the outer statement, so they get its placeholders.
 	originalDialector := subQuery.Statement.Dialector
-	subQuery.Statement.Dialector = &questionMarkDialector{Dialector: originalDialector}
+	subQuery.Statement.Dialector = &varMarkDialector{Dialector: originalDialector}
 
 	var localColumn, subQueryColumn clause.Column
 	var localField, subQueryField *schema.Field
@@ -589,13 +590,29 @@ func neverNull(f *schema.Field) bool {
 	return f.PrimaryKey || f.NotNull
 }
 
-// questionMarkDialector wraps any dialector to always use ? placeholders
-type questionMarkDialector struct {
+// varMark stands for a bound value in a rendered subquery. It is not "?", which a raw
+// column can hold literally (a string literal, the jsonb ? operator): re-reading "?"
+// as placeholders would hand every value after it to the wrong one.
+const varMark = "\x00"
+
+// varMarkDialector wraps any dialector to write varMark for each bound value.
+type varMarkDialector struct {
 	gorm.Dialector
 }
 
-func (d *questionMarkDialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v any) {
-	_ = writer.WriteByte('?')
+func (d *varMarkDialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v any) {
+	_, _ = writer.WriteString(varMark)
+}
+
+// buildSubquery writes the rendered subquery, adding each bound value where its mark is.
+func (in *RelationshipInExpr) buildSubquery(builder clause.Builder) {
+	parts := strings.Split(in.SQL, varMark)
+	for i, part := range parts {
+		_, _ = builder.WriteString(part)
+		if i < len(parts)-1 && i < len(in.Vars) {
+			builder.AddVar(builder, in.Vars[i])
+		}
+	}
 }
 
 // RelationshipInExpr represents an IN subquery expression for relationship filters (BelongsTo, HasOne)
@@ -615,7 +632,7 @@ func (in *RelationshipInExpr) Build(builder clause.Builder) {
 	}
 	builder.WriteQuoted(in.LocalColumn)
 	_, _ = builder.WriteString(" IN (")
-	in.Expr.Build(builder)
+	in.buildSubquery(builder)
 	_ = builder.WriteByte(')')
 	if in.LocalNullable {
 		_ = builder.WriteByte(')')
@@ -630,7 +647,7 @@ func (in *RelationshipInExpr) NegationBuild(builder clause.Builder) {
 	}
 	builder.WriteQuoted(in.LocalColumn)
 	_, _ = builder.WriteString(" NOT IN (")
-	in.Expr.Build(builder)
+	in.buildSubquery(builder)
 	_ = builder.WriteByte(')')
 	if in.LocalNullable {
 		_ = builder.WriteByte(')')
