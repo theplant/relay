@@ -3,6 +3,7 @@ package cursor
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -25,4 +26,11 @@ func TestKeysetCursorKeepsBigIntegers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, uint64(18446744073709551615), m["ID"])
 	require.Nil(t, m["Name"])
+}
+
+func TestJSONUnmarshalKeepsFloat64Numbers(t *testing.T) {
+	// The exported helper decodes numbers as encoding/json does; only cursors use json.Number.
+	var m map[string]any
+	require.NoError(t, JSONUnmarshal([]byte(`{"a":1}`), &m))
+	assert.IsType(t, float64(0), m["a"])
 }
