@@ -22,21 +22,23 @@ func limitsEnsured(ctx context.Context) bool {
 }
 
 func ensureLimits[T any](req *PaginateRequest[T], defaultLimit, maxLimit int) {
-	if req.First != nil {
-		if *req.First > maxLimit {
-			req.First = &maxLimit
-		}
-		if *req.First < 0 {
-			req.First = &defaultLimit
-		}
+	if req.First != nil && *req.First < 0 {
+		req.First = &defaultLimit
 	}
-	if req.Last != nil {
-		if *req.Last > maxLimit {
-			req.Last = &maxLimit
-		}
-		if *req.Last < 0 {
-			req.Last = &defaultLimit
-		}
+	if req.Last != nil && *req.Last < 0 {
+		req.Last = &defaultLimit
+	}
+	capLimits(req, defaultLimit, maxLimit)
+}
+
+// capLimits caps First and Last at maxLimit and sets defaultLimit when neither
+// is set. A negative limit is left as is, for paginate to reject.
+func capLimits[T any](req *PaginateRequest[T], defaultLimit, maxLimit int) {
+	if req.First != nil && *req.First > maxLimit {
+		req.First = &maxLimit
+	}
+	if req.Last != nil && *req.Last > maxLimit {
+		req.Last = &maxLimit
 	}
 	if req.First == nil && req.Last == nil {
 		if req.After == nil && req.Before != nil {
