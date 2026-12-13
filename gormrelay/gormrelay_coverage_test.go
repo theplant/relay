@@ -3,7 +3,6 @@ package gormrelay
 import (
 	"context"
 	"database/sql"
-	"math"
 	"testing"
 
 	"github.com/pkg/errors"
@@ -216,7 +215,7 @@ func TestFinderErrors(t *testing.T) {
 }
 
 func TestMarshalComputedResultErrors(t *testing.T) {
-	_, err := WithComputedResult(math.Inf(1), nil).MarshalJSON()
+	_, err := WithComputedResult(make(chan int), nil).MarshalJSON()
 	assert.Error(t, err)
 	_, err = WithComputedResult(map[string]any{}, map[string]any{"": 1}).MarshalJSON()
 	assert.Error(t, err)
