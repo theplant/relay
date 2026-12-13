@@ -64,3 +64,41 @@ func TestKeysetCursorEncodesNonFiniteFloats(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, `{"F":1.5,"G":2,"ID":1,"P":null}`, c)
 }
+
+// overlay marshals Object with some keys set over it, as a computed-field node does.
+type overlay struct {
+	Object any
+	Over   map[string]any
+}
+
+func (o overlay) MarshalJSON() ([]byte, error) {
+	m := map[string]any{}
+	b, err := JSONMarshal(o.Object)
+	if err != nil {
+		return nil, err
+	}
+	if err := JSONUnmarshal(b, &m); err != nil {
+		return nil, err
+	}
+	for k, v := range o.Over {
+		m[k] = v
+	}
+	return JSONMarshal(m)
+}
+
+// A wrapper may put a key into the JSON that the field of the same name did not produce
+// (a computed value over an empty field); the cursor must keep the wrapper's value.
+func TestKeysetCursorKeepsAValueTheFieldDidNotProduce(t *testing.T) {
+	type node struct {
+		ID     int
+		Status textStatus
+		Code   codeValuer
+	}
+	n := &node{ID: 1}
+	c, err := EncodeKeysetCursor(&NodeWrapper[*node]{
+		Object: overlay{Object: n, Over: map[string]any{"Status": 7, "Code": "computed"}},
+		Unwrap: func() *node { return n },
+	}, []string{"ID", "Status", "Code"})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"Code":"computed","ID":1,"Status":7}`, c)
+}
