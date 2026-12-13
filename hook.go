@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"slices"
 
 	"github.com/samber/lo"
 
@@ -83,6 +84,8 @@ func AppendPrimaryOrderBy(orderBy []Order, primaryOrderBy ...Order) []Order {
 	if len(primaryOrderBy) == 0 {
 		return orderBy
 	}
+	// Clip so append copies instead of writing into spare capacity the caller may share.
+	orderBy = slices.Clip(orderBy)
 	orderByFields := lo.SliceToMap(orderBy, func(orderBy Order) (string, bool) {
 		return orderBy.Field, true
 	})
