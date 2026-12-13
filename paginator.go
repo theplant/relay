@@ -160,8 +160,13 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	// Only the edges returned; the look-ahead edge is dropped above.
 	processor := GetNodeProcessor[T](ctx)
 	if processor != nil {
+		// The Skip and the processor are for this paginator only: a paginator the
+		// processor calls with this ctx (loading each node's children, say) would skip
+		// its own TotalCount, and with nodes of the same type run this processor on its
+		// nodes too, and again on theirs.
+		processorCtx := context.WithValue(context.WithValue(ctx, ctxKeySkip{}, Skip{}), ctxKeyNodeProcessor{}, nil)
 		for _, lazyEdge := range lazyEdges {
-			node, err := processor(ctx, lazyEdge.Node)
+			node, err := processor(processorCtx, lazyEdge.Node)
 			if err != nil {
 				return nil, err
 			}
