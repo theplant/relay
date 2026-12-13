@@ -5,6 +5,7 @@ import (
 
 	"github.com/pkg/errors"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 	"gorm.io/gorm/schema"
 )
 
@@ -35,4 +36,13 @@ func applyModel[T any](db *gorm.DB) *gorm.DB {
 		t = reflect.New(modelType.Elem()).Interface().(T)
 	}
 	return db.Model(t)
+}
+
+// checkNoOffset refuses an OFFSET on the caller's db: it would carry into every page
+// query and into the COUNT, whose single row it would offset away.
+func checkNoOffset(db *gorm.DB) error {
+	if l, ok := db.Statement.Clauses[clause.Limit{}.Name()].Expression.(clause.Limit); ok && l.Offset > 0 {
+		return errors.New("db must not carry an OFFSET; relay sets the page window itself")
+	}
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/tidwall/sjson"
 	"gorm.io/gorm"
+	"gorm.io/gorm/callbacks"
 	"gorm.io/gorm/clause"
 
 	"github.com/theplant/relay/cursor"
@@ -184,6 +185,10 @@ func NewComputedScanner[T any](db *gorm.DB) (*ComputedScanner[T], error) {
 		}, nil
 	}
 
+	if !modelType.AssignableTo(genericType) {
+		return nil, errors.Errorf("db.Model type %s does not match the paginated type %s", modelType, genericType)
+	}
+
 	sliceType := reflect.SliceOf(modelType)
 	nodesVal := reflect.New(sliceType).Elem()
 
@@ -207,12 +212,24 @@ func computedSplitScan(tx *gorm.DB, dest any, computedColumns map[string]clause.
 		alias := ComputedFieldToColumnAlias(field)
 		aliasToField[alias] = field
 		computedSplitColumns[alias] = func(columnType *sql.ColumnType) any {
+			// float64 would round a NUMERIC and break keyset cursors on it; keep its exact
+			// digits as a string, as MySQL's DECIMAL already arrives.
+			if columnType.DatabaseTypeName() == "NUMERIC" {
+				return reflect.TypeOf("")
+			}
 			return columnType.ScanType()
 		}
 	}
 
 	computedResults := make([]map[string]any, 0)
-	if err := Scan(tx, dest, WithSplitter(computedSplitColumns, &computedResults)).Error; err != nil {
+	tx = Scan(tx, dest, WithSplitter(computedSplitColumns, &computedResults))
+	if tx.Error == nil && tx.RowsAffected > 0 {
+		// Scan reads through Rows, which skips the query callbacks; run the ones a Find would.
+		// With no rows, Statement.ReflectValue is still the model, so they must not run.
+		callbacks.Preload(tx)
+		callbacks.AfterQuery(tx)
+	}
+	if err := tx.Error; err != nil {
 		return nil, errors.Wrap(err, "failed to scan records with computed columns")
 	}
 

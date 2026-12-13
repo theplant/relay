@@ -146,6 +146,12 @@ func scopeKeyset(computedColumns map[string]clause.Column, after, before *map[st
 			_ = db.AddError(errors.New("model is nil"))
 			return db
 		}
+		// The cursor condition follows orderBy; a caller's ORDER BY would sort ahead of it
+		// and make pages repeat or skip rows.
+		if _, ok := db.Statement.Clauses[clause.OrderBy{}.Name()]; ok {
+			_ = db.AddError(errors.New("db must not carry an ORDER BY for keyset pagination; pass the order as OrderBy"))
+			return db
+		}
 
 		s, err := parseSchema(db, db.Statement.Model)
 		if err != nil {
@@ -252,6 +258,9 @@ func (a *KeysetFinder[T]) Find(ctx context.Context, after, before *map[string]an
 	}
 
 	db := a.db.WithContext(ctx)
+	if err := checkNoOffset(db); err != nil {
+		return nil, err
+	}
 
 	basedOnModel, err := shouldBasedOnModel[T](db)
 	if err != nil {
@@ -330,6 +339,9 @@ func (a *KeysetFinder[T]) Find(ctx context.Context, after, before *map[string]an
 
 func (a *KeysetFinder[T]) Count(ctx context.Context) (int, error) {
 	db := a.db.WithContext(ctx)
+	if err := checkNoOffset(db); err != nil {
+		return 0, err
+	}
 
 	basedOnModel, err := shouldBasedOnModel[T](db)
 	if err != nil {
