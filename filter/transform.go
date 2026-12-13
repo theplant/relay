@@ -126,7 +126,7 @@ type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
 // Transform applies transformations to a filter map.
 //
-// The input is pruned in place like ToMap's and refused where pruning would widen
+// A copy of the input is pruned like ToMap's (the input itself is only read) and refused where pruning would widen
 // the query (see ToMap). The output is checked again, because a hook can rename or
 // skip keys: a field filter a hook left empty (say, its condition was moved to a
 // sibling key) is dropped, but an And/Or item, a Not or the whole filter left with
@@ -135,6 +135,7 @@ func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
 	}
+	sourceMap = cloneFilter(sourceMap).(map[string]any)
 	if err := pruneFilter(sourceMap, "", false); err != nil {
 		return nil, err
 	}
@@ -435,5 +436,26 @@ func WithSmartPascalCase() func(next TransformFunc) TransformFunc {
 			output.Key = SmartPascalCase(input.KeyPath.Last())
 			return output, nil
 		}
+	}
+}
+
+// cloneFilter copies the maps and lists of a filter, so pruning the copy leaves the
+// caller's filter, which may be shared across requests, untouched.
+func cloneFilter(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(val))
+		for k, item := range val {
+			m[k] = cloneFilter(item)
+		}
+		return m
+	case []any:
+		l := make([]any, len(val))
+		for i, item := range val {
+			l[i] = cloneFilter(item)
+		}
+		return l
+	default:
+		return v
 	}
 }
