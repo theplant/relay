@@ -280,6 +280,12 @@ func useValuerValues(node any, m map[string]any) error {
 		if !f.IsValid() || !f.CanInterface() {
 			continue
 		}
+		// A wrapper such as a computed-field node may have set this key over the field.
+		if same, err := sameJSON(f.Interface(), m[k]); err != nil {
+			return err
+		} else if !same {
+			continue
+		}
 		for f.Kind() == reflect.Pointer {
 			if f.IsNil() {
 				break // NULL; the JSON null is already right
@@ -325,4 +331,23 @@ func useValuerValues(node any, m map[string]any) error {
 		}
 	}
 	return nil
+}
+
+// sameJSON says whether a and b have the same JSON form, compared after decoding so
+// key order and number spelling do not matter.
+func sameJSON(a, b any) (bool, error) {
+	var da, db any
+	for _, p := range []struct {
+		v   any
+		out *any
+	}{{a, &da}, {b, &db}} {
+		bs, err := JSONMarshal(p.v)
+		if err != nil {
+			return false, err
+		}
+		if err := JSONUnmarshal(bs, p.out); err != nil {
+			return false, err
+		}
+	}
+	return reflect.DeepEqual(da, db), nil
 }
