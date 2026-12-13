@@ -399,6 +399,11 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 	}
 
 	column := output.Column
+	if name, ok := column.(string); ok {
+		// clause.Eq quotes a string column, but a string in Vars is bound as a value:
+		// make it a column for the operators built with clause.Expr too.
+		column = clause.Column{Name: name}
+	}
 
 	ops := lo.Keys(filter)
 	sort.Strings(ops)
