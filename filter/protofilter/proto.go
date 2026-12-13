@@ -1,6 +1,7 @@
 package protofilter
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -12,7 +13,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
-	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/dynamicpb"
 
 	"github.com/theplant/relay/filter"
 	"github.com/theplant/relay/protorelay"
@@ -75,10 +76,6 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	if err != nil {
 		return nil, err
 	}
-	// EmitUnpopulated writes every unset field as null or []; the message was checked
-	// above, so drop them before Transform checks the map again.
-	filter.Prune(camelCaseMap)
-
 	// Stage 2: Check complexity (early rejection of overly complex filters)
 	if err := filter.CheckComplexity(camelCaseMap, options.complexityLimits); err != nil {
 		return nil, err
@@ -236,9 +233,10 @@ func hollow(v reflect.Value) bool {
 
 // toRawMap converts a proto message to a camelCase map without any transformations
 func toRawMap[T proto.Message](protoFilter T) (map[string]any, error) {
-	data, err := protojson.MarshalOptions{
-		EmitUnpopulated: true,
-	}.Marshal(protoFilter)
+	// Not EmitUnpopulated: it writes an operator without optional at its zero value,
+	// adding "Eq: ''" or "Gt: 0" that the client never sent. Fields with presence
+	// (optional, oneof, messages) are written whenever they are set, zero or not.
+	data, err := protojson.Marshal(protoFilter)
 	if err != nil {
 		return nil, errors.Wrap(err, "marshal proto to json")
 	}
@@ -247,9 +245,6 @@ func toRawMap[T proto.Message](protoFilter T) (map[string]any, error) {
 	if err := json.Unmarshal(data, &camelCaseMap); err != nil {
 		return nil, errors.Wrap(err, "unmarshal json to map")
 	}
-
-	filter.Prune(camelCaseMap)
-
 	return camelCaseMap, nil
 }
 
@@ -270,11 +265,11 @@ type typeCacheKey struct {
 }
 
 type typeInfo struct {
-	fieldType  reflect.Type
-	isEnum     bool
-	isSlice    bool
-	elemType   reflect.Type
-	elemIsEnum bool
+	// enum is the field's enum type, from its descriptor rather than the global
+	// registry, which has no enums of descriptors loaded at run time.
+	enum    protoreflect.EnumType
+	isList  bool
+	isBytes bool
 }
 
 func getTypeInfoCache() *lru.Cache[typeCacheKey, *typeInfo] {
@@ -288,10 +283,9 @@ func getTypeInfoCache() *lru.Cache[typeCacheKey, *typeInfo] {
 	return typeInfoCache
 }
 
-// fieldGoType finds the field a key path names through the message descriptor, which
-// also sees oneof members (a Go struct holds those behind an interface). It returns
-// the Go type of an enum field, or of a list of enums, and nil otherwise.
-func fieldGoType(md protoreflect.MessageDescriptor, segments filter.KeyPath) reflect.Type {
+// findField finds the field a key path names through the message descriptor, which
+// also sees oneof members (a Go struct holds those behind an interface).
+func findField(md protoreflect.MessageDescriptor, segments filter.KeyPath) protoreflect.FieldDescriptor {
 	var fd protoreflect.FieldDescriptor
 	for _, seg := range segments {
 		if strings.HasPrefix(seg, "[") {
@@ -315,18 +309,7 @@ func fieldGoType(md protoreflect.MessageDescriptor, segments filter.KeyPath) ref
 			return nil
 		}
 	}
-	if fd == nil || fd.Enum() == nil {
-		return nil
-	}
-	et, err := protoregistry.GlobalTypes.FindEnumByName(fd.Enum().FullName())
-	if err != nil {
-		return nil
-	}
-	t := reflect.TypeOf(et.New(0))
-	if fd.IsList() {
-		return reflect.SliceOf(t)
-	}
-	return t
+	return fd
 }
 
 func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *typeInfo {
@@ -344,17 +327,13 @@ func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *
 		return cached
 	}
 
+	fd := findField(model.ProtoReflect().Descriptor(), segments)
 	info := &typeInfo{}
-	info.fieldType = fieldGoType(model.ProtoReflect().Descriptor(), segments)
-
-	if info.fieldType != nil {
-		info.isSlice = info.fieldType.Kind() == reflect.Slice
-
-		if info.isSlice {
-			info.elemType = info.fieldType.Elem()
-			info.elemIsEnum = isEnumType(info.elemType)
-		} else {
-			info.isEnum = isEnumType(info.fieldType)
+	if fd != nil {
+		info.isList = fd.IsList()
+		info.isBytes = fd.Kind() == protoreflect.BytesKind
+		if fd.Enum() != nil {
+			info.enum = dynamicpb.NewEnumType(fd.Enum())
 		}
 	}
 
@@ -373,29 +352,37 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 
 		keyPath := input.KeyPath.String()
 		info := getTypeInfo(model, keyPath, input.KeyPath)
-		if info == nil || info.fieldType == nil {
+		if info != nil && info.isBytes {
+			// protojson writes bytes as base64 text; the column holds the bytes.
+			converted, err := decodeBytes(outputValue)
+			if err != nil {
+				return nil, errors.Wrapf(err, "field %s", keyPath)
+			}
+			return &filter.TransformOutput{Key: outputKey, Value: converted}, nil
+		}
+		if info == nil || info.enum == nil {
 			return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 		}
 
 		// The value is converted from the enum name already in the map. Reading it back
 		// from the message by key path would be wrong: empty items are pruned from And
 		// and Or, so an index in the map can point at a different item of the message.
-		if info.isEnum {
-			converted, err := enumFromName(info.fieldType, outputValue)
+		if !info.isList {
+			converted, err := enumFromName(info.enum, outputValue)
 			if err != nil {
 				return nil, errors.Wrapf(err, "field %s", keyPath)
 			}
 			outputValue = converted
 		}
 
-		if info.isSlice && info.elemIsEnum {
+		if info.isList {
 			names, ok := outputValue.([]any)
 			if !ok {
 				return nil, errors.Errorf("field %s: expected a list of enum values, got %T", keyPath, outputValue)
 			}
 			converted := make([]any, 0, len(names))
 			for i, name := range names {
-				c, err := enumFromName(info.elemType, name)
+				c, err := enumFromName(info.enum, name)
 				if err != nil {
 					return nil, errors.Wrapf(err, "field %s index %d", keyPath, i)
 				}
@@ -408,32 +395,38 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 	}
 }
 
+// decodeBytes turns the base64 text protojson writes for a bytes field, or a list of
+// them, back into bytes.
+func decodeBytes(v any) (any, error) {
+	switch v := v.(type) {
+	case string:
+		return base64.StdEncoding.DecodeString(v)
+	case []any:
+		out := make([]any, 0, len(v))
+		for i, item := range v {
+			b, err := decodeBytes(item)
+			if err != nil {
+				return nil, errors.Wrapf(err, "index %d", i)
+			}
+			out = append(out, b)
+		}
+		return out, nil
+	default:
+		return nil, errors.Errorf("expected base64 bytes, got %T", v)
+	}
+}
+
 // enumFromName converts an enum name as protojson writes it (PRODUCT_STATUS_DRAFT)
 // to the value without the type prefix (DRAFT).
-func enumFromName(enumType reflect.Type, v any) (string, error) {
+func enumFromName(enumType protoreflect.EnumType, v any) (string, error) {
 	name, ok := v.(string)
 	if !ok {
 		// protojson writes a number for a value the enum does not define.
 		return "", errors.Errorf("invalid enum value %v", v)
 	}
-	if enumType.Kind() == reflect.Pointer {
-		enumType = enumType.Elem()
-	}
-	zero, ok := reflect.Zero(enumType).Interface().(protoreflect.Enum)
-	if !ok {
-		return "", errors.Errorf("%s is not a proto enum", enumType)
-	}
-	value := zero.Descriptor().Values().ByName(protoreflect.Name(name))
+	value := enumType.Descriptor().Values().ByName(protoreflect.Name(name))
 	if value == nil {
 		return "", errors.Errorf("invalid enum value %s", name)
 	}
-	return protorelay.ParseEnum(zero.Type().New(value.Number()))
-}
-
-func isEnumType(t reflect.Type) bool {
-	if t == nil {
-		return false
-	}
-	enumType := reflect.TypeOf((*protoreflect.Enum)(nil)).Elem()
-	return t.Implements(enumType)
+	return protorelay.ParseEnum(enumType.New(value.Number()))
 }
