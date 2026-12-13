@@ -430,8 +430,11 @@ func WithSmartPascalCase() func(next TransformFunc) TransformFunc {
 	return func(next TransformFunc) TransformFunc {
 		return func(input *TransformInput) (*TransformOutput, error) {
 			output, err := next(input)
-			if err != nil || output.skip() {
-				return output, err
+			if err != nil {
+				return nil, err
+			}
+			if output.skip() {
+				return output, nil
 			}
 			output.Key = SmartPascalCase(input.KeyPath.Last())
 			return output, nil

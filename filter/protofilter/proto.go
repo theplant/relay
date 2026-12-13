@@ -142,7 +142,7 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			}
 			continue
 		}
-		if (sf.Name == "In" || sf.Name == "Or") && !f.IsNil() && f.Len() == 0 {
+		if sf.Name == "Or" && !f.IsNil() && f.Len() == 0 {
 			return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
 		}
 		for j := range f.Len() {
