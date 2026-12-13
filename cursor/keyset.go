@@ -86,8 +86,16 @@ var jsoniterForKeyset = jsoniter.Config{
 	SortMapKeys:            true,
 	ValidateJsonRawMessage: true,
 	TagKey:                 KeysetTagKey,
-	// Numbers decode as json.Number so IDs above 2^53 survive the round trip.
-	UseNumber: true,
+}.Froze()
+
+// jsoniterForCursor reads cursor maps: numbers decode as json.Number so IDs above
+// 2^53 survive the round trip. The exported JSONUnmarshal keeps float64.
+var jsoniterForCursor = jsoniter.Config{
+	EscapeHTML:             true,
+	SortMapKeys:            true,
+	ValidateJsonRawMessage: true,
+	TagKey:                 KeysetTagKey,
+	UseNumber:              true,
 }.Froze()
 
 func JSONMarshal(v any) ([]byte, error) {
@@ -112,7 +120,7 @@ func EncodeKeysetCursor(node any, keys []string) (string, error) {
 	}
 
 	m := make(map[string]any)
-	if err := JSONUnmarshal(b, &m); err != nil {
+	if err := jsoniterForCursor.Unmarshal(b, &m); err != nil {
 		return "", errors.Wrap(err, "failed to unmarshal node JSON to map")
 	}
 
@@ -139,7 +147,7 @@ func EncodeKeysetCursor(node any, keys []string) (string, error) {
 
 func DecodeKeysetCursor(cursor string, keys []string) (map[string]any, error) {
 	var m map[string]any
-	if err := JSONUnmarshal([]byte(cursor), &m); err != nil {
+	if err := jsoniterForCursor.Unmarshal([]byte(cursor), &m); err != nil {
 		return nil, errors.Wrap(err, "failed to parse cursor JSON")
 	}
 
