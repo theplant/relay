@@ -3,6 +3,8 @@ package gormrelay
 import (
 	"context"
 	"database/sql/driver"
+	"encoding/base64"
+	"encoding/json"
 	"reflect"
 
 	"github.com/pkg/errors"
@@ -22,9 +24,24 @@ type keysetColumn struct {
 	clause.Column
 	// Nullable says the column can hold NULL, so the condition has to place NULL rows.
 	Nullable bool
+	// Bytes says the field is a []byte, which the cursor holds as base64 text.
+	Bytes bool
 }
 
-var valuerType = reflect.TypeOf((*driver.Valuer)(nil)).Elem()
+var (
+	valuerType        = reflect.TypeOf((*driver.Valuer)(nil)).Elem()
+	jsonMarshalerType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+)
+
+// isBytes says whether a field marshals as base64 text: a []byte (or a pointer to
+// one) with no MarshalJSON of its own.
+func isBytes(t reflect.Type) bool {
+	for t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t.Kind() == reflect.Slice && t.Elem().Kind() == reflect.Uint8 &&
+		!reflect.PointerTo(t).Implements(jsonMarshalerType)
+}
 
 // canBeNull says whether a cursor can carry NULL for the field: the column allows
 // it and the Go type can hold it (a pointer, or a Valuer such as sql.NullString).
@@ -81,6 +98,13 @@ func buildWhereExpr(getColumn func(fieldName string) (keysetColumn, error), orde
 		column, err := getColumn(order.Field)
 		if err != nil {
 			return nil, err
+		}
+		if s, ok := v.(string); ok && column.Bytes {
+			b, err := base64.StdEncoding.DecodeString(s)
+			if err != nil {
+				return nil, errors.Wrapf(err, "invalid cursor: key %q is not base64", order.Field)
+			}
+			v = b
 		}
 
 		desc := order.Direction == relay.OrderDirectionDesc
@@ -170,6 +194,7 @@ func scopeKeyset(computedColumns map[string]clause.Column, after, before *map[st
 			return keysetColumn{
 				Column:   clause.Column{Table: clause.CurrentTable, Name: field.DBName},
 				Nullable: canBeNull(field),
+				Bytes:    isBytes(field.FieldType),
 			}, nil
 		}
 		// PostgreSQL sorts NULL after every value; MySQL and SQLite sort it before.
