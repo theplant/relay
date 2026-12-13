@@ -1,6 +1,7 @@
 package filter_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -37,4 +38,14 @@ func TestWithSmartPascalCaseKeepsSkippedKeysSkipped(t *testing.T) {
 			assert.Equal(t, filter.Map{"CategoryID": map[string]any{"Eq": "c1"}}, got)
 		})
 	}
+}
+
+func TestWithSmartPascalCaseReturnsNilOutputOnError(t *testing.T) {
+	boom := errors.New("boom")
+	failing := func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		return &filter.TransformOutput{Key: "partial"}, boom
+	}
+	out, err := filter.WithSmartPascalCase()(failing)(&filter.TransformInput{KeyPath: filter.KeyPath{"name"}})
+	require.ErrorIs(t, err, boom)
+	assert.Nil(t, out)
 }
