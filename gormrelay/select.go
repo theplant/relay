@@ -1,6 +1,8 @@
 package gormrelay
 
 import (
+	"strings"
+
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -28,7 +30,7 @@ func AppendSelect(columns ...clause.Column) func(db *gorm.DB) *gorm.DB {
 				}
 				exprSelect.Columns = append(exprSelect.Columns, columns...)
 				c.Expression = exprSelect
-			} else if c.Expression != nil {
+			} else if c.Expression != nil && !isCount(c.Expression) {
 				// A Select with bind arguments is stored as a raw expression, not columns.
 				c.Expression = clause.CommaExpression{Exprs: []clause.Expression{c.Expression, clause.Select{Columns: columns}}}
 			}
@@ -43,4 +45,11 @@ func AppendSelect(columns ...clause.Column) func(db *gorm.DB) *gorm.DB {
 		db.Statement.Clauses[SELECT] = clauseSelect
 		return db
 	}
+}
+
+// isCount reports whether expr is the count(...) that db.Count puts in place of the
+// SELECT, the same test GORM applies to a Select. It must stay a single column.
+func isCount(expr clause.Expression) bool {
+	e, ok := expr.(clause.Expr)
+	return ok && strings.HasPrefix(strings.ToLower(strings.TrimSpace(e.SQL)), "count(")
 }
