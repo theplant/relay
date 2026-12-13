@@ -91,12 +91,14 @@ func restoreNumbers(v any) any {
 			val[i] = restoreNumbers(item)
 		}
 	case json.Number:
-		if i, err := val.Int64(); err == nil && int64(float64(i)) != i {
-			return i
-		}
-		// Above the int64 range only a uint64 can hold it.
-		if u, err := strconv.ParseUint(val.String(), 10, 64); err == nil && uint64(float64(u)) != u {
-			return u
+		// Compare against 2^53 directly: converting float64(x) back is out of range at
+		// the edges (MaxInt64, MaxUint64), and the result depends on the platform.
+		if i, err := val.Int64(); err == nil {
+			if i > 1<<53 || i < -(1<<53) {
+				return i
+			}
+		} else if u, err := strconv.ParseUint(val.String(), 10, 64); err == nil {
+			return u // above the int64 range only a uint64 can hold it
 		}
 		f, _ := val.Float64()
 		return f
