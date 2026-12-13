@@ -77,6 +77,9 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	if err := rejectEmptyMessages(protoFilter); err != nil {
 		return nil, err
 	}
+	if err := rejectImplicitOperators(protoFilter.ProtoReflect(), ""); err != nil {
+		return nil, err
+	}
 
 	// Stage 1: Convert proto message to camelCase map (no transformations)
 	camelCaseMap, err := toRawMap(truncateTimestamps(protoFilter))
@@ -267,6 +270,59 @@ func rejectEmptyObjects(v any, path string) error {
 		}
 	}
 	return nil
+}
+
+// rejectImplicitOperators refuses a set field filter whose message declares an operator
+// without optional. proto3 cannot tell such an operator left unset from one set to its
+// zero value, so {Gt: 0, Lt: 10} would be read as Lt 10 alone and match more rows.
+// Fold is exempt: unset and false mean the same.
+func rejectImplicitOperators(m protoreflect.Message, path string) error {
+	var err error
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		key := filter.Capitalize(fd.JSONName())
+		if fd.Message() == nil || fd.IsMap() || operatorFields[key] {
+			return true
+		}
+		p := key
+		if path != "" {
+			p = path + "." + key
+		}
+		if fd.IsList() {
+			l := v.List()
+			for i := 0; i < l.Len() && err == nil; i++ {
+				err = rejectImplicitOperators(l.Get(i).Message(), p)
+			}
+			return err == nil
+		}
+		sub := v.Message()
+		if !isFieldFilter(sub.Descriptor()) {
+			err = rejectImplicitOperators(sub, p)
+			return err == nil
+		}
+		fields := sub.Descriptor().Fields()
+		for i := range fields.Len() {
+			f := fields.Get(i)
+			name := filter.Capitalize(f.JSONName())
+			if name == "Fold" || !operatorFields[name] || f.IsList() || f.HasPresence() {
+				continue
+			}
+			err = errors.Errorf("field %q operator %s is declared without optional, so its zero value cannot be told from unset; declare it optional", p, name)
+			return false
+		}
+		return true
+	})
+	return err
+}
+
+// isFieldFilter reports whether md holds operators (Eq, In, ...) rather than nested filters.
+func isFieldFilter(md protoreflect.MessageDescriptor) bool {
+	fields := md.Fields()
+	for i := range fields.Len() {
+		if operatorFields[filter.Capitalize(fields.Get(i).JSONName())] {
+			return true
+		}
+	}
+	return false
 }
 
 // operatorFields are the fields of a field filter message that hold operands.

@@ -13,7 +13,7 @@ enum PresenceStatus {
 }
 
 message PresenceFilter {
-  // Operators without optional: an unset one is its zero value.
+  // Operators without optional, which ToMap refuses: an unset one is its zero value.
   message NameFilter {
     string eq = 1;
     string contains = 2;
