@@ -33,7 +33,8 @@ func (a *OffsetFinder[T]) Find(ctx context.Context, orderBy []relay.Order, skip,
 	}
 
 	db := a.db.WithContext(ctx)
-	if err := checkNoOffset(db); err != nil {
+	db, err := refuseOffset(db, skip)
+	if err != nil {
 		return nil, err
 	}
 
@@ -149,7 +150,8 @@ func (a *OffsetFinder[T]) Find(ctx context.Context, orderBy []relay.Order, skip,
 
 func (a *OffsetFinder[T]) Count(ctx context.Context) (int, error) {
 	db := a.db.WithContext(ctx)
-	if err := checkNoOffset(db); err != nil {
+	db, err := refuseOffset(db, 0)
+	if err != nil {
 		return 0, err
 	}
 
