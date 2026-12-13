@@ -162,7 +162,7 @@ func (x *PresenceFilter) GetHash() *PresenceFilter_HashFilter {
 	return nil
 }
 
-// Operators without optional: an unset one is its zero value.
+// Operators without optional, which ToMap refuses: an unset one is its zero value.
 type PresenceFilter_NameFilter struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Eq            string                 `protobuf:"bytes,1,opt,name=eq,proto3" json:"eq,omitempty"`
