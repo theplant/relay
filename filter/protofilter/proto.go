@@ -3,6 +3,7 @@ package protofilter
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/dynamicpb"
@@ -52,6 +54,8 @@ func WithComplexityLimits(limits *filter.ComplexityLimits) ToMapOption {
 // operator is refused instead of dropped, so "id: {in: []}" is an error. A nil In
 // next to another operator of the same field is dropped silently. A restriction the
 // server must enforce belongs in a Where on the db, not in the filter.
+//
+// A message holding unknown fields (conditions from a newer schema) is refused.
 func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, error) {
 	if lo.IsNil(protoFilter) {
 		return nil, nil
@@ -64,6 +68,9 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 		opt(options)
 	}
 
+	if err := rejectUnknownFields(protoFilter.ProtoReflect(), ""); err != nil {
+		return nil, err
+	}
 	if err := rejectEmptyLists(reflect.ValueOf(protoFilter), ""); err != nil {
 		return nil, err
 	}
@@ -94,6 +101,61 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	}
 
 	return filter.Transform(pascalCaseMap, transform)
+}
+
+// rejectUnknownFields refuses a message that holds unknown fields at any depth. A
+// client on a newer schema can send conditions this server does not know: decoded
+// from binary they are kept as unknown fields, which the map cannot show, and
+// dropping them would match more rows than asked for.
+func rejectUnknownFields(m protoreflect.Message, path string) error {
+	if raw := m.GetUnknown(); len(raw) > 0 {
+		where := "filter"
+		if path != "" {
+			where += " " + path
+		}
+		return errors.Errorf("%s has fields this server does not know (field numbers %v); refusing instead of dropping their conditions", where, unknownFieldNumbers(raw))
+	}
+	var err error
+	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+		p := filter.Capitalize(fd.JSONName())
+		if path != "" {
+			p = path + "." + p
+		}
+		switch {
+		case fd.IsMap():
+			if fd.MapValue().Message() != nil {
+				v.Map().Range(func(k protoreflect.MapKey, mv protoreflect.Value) bool {
+					err = rejectUnknownFields(mv.Message(), fmt.Sprintf("%s[%v]", p, k.Interface()))
+					return err == nil
+				})
+			}
+		case fd.IsList():
+			if fd.Message() != nil {
+				for i := range v.List().Len() {
+					if err = rejectUnknownFields(v.List().Get(i).Message(), fmt.Sprintf("%s[%d]", p, i)); err != nil {
+						break
+					}
+				}
+			}
+		case fd.Message() != nil:
+			err = rejectUnknownFields(v.Message(), p)
+		}
+		return err == nil
+	})
+	return err
+}
+
+func unknownFieldNumbers(raw protoreflect.RawFields) []protowire.Number {
+	var nums []protowire.Number
+	for len(raw) > 0 {
+		num, _, n := protowire.ConsumeField(raw)
+		if n < 0 {
+			break
+		}
+		nums = append(nums, num)
+		raw = raw[n:]
+	}
+	return nums
 }
 
 // rejectEmptyLists refuses an In or Or that is set to an empty list. A message
