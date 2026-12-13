@@ -79,7 +79,7 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	}
 
 	// Stage 1: Convert proto message to camelCase map (no transformations)
-	camelCaseMap, err := toRawMap(protoFilter)
+	camelCaseMap, err := toRawMap(truncateTimestamps(protoFilter))
 	if err != nil {
 		return nil, err
 	}
