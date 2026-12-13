@@ -38,11 +38,27 @@ func applyModel[T any](db *gorm.DB) *gorm.DB {
 	return db.Model(t)
 }
 
-// checkNoOffset refuses an OFFSET on the caller's db: it would carry into every page
-// query and into the COUNT, whose single row it would offset away.
-func checkNoOffset(db *gorm.DB) error {
-	if l, ok := db.Statement.Clauses[clause.Limit{}.Name()].Expression.(clause.Limit); ok && l.Offset > 0 {
-		return errors.New("db must not carry an OFFSET; relay sets the page window itself")
+// refuseOffset refuses an OFFSET on the caller's db: it would carry into every page
+// query and into the COUNT, whose single row it would offset away. A scope of the
+// caller runs only with the query, so the check is repeated then, in a scope that
+// runs after the caller's: by then the only OFFSET allowed is want, relay's own.
+func refuseOffset(db *gorm.DB, want int) (*gorm.DB, error) {
+	if limitOffset(db) > 0 {
+		return nil, errOffset
 	}
-	return nil
+	return db.Scopes(func(tx *gorm.DB) *gorm.DB {
+		if limitOffset(tx) != want {
+			_ = tx.AddError(errOffset)
+		}
+		return tx
+	}), nil
+}
+
+var errOffset = errors.New("db must not carry an OFFSET; relay sets the page window itself")
+
+func limitOffset(db *gorm.DB) int {
+	if l, ok := db.Statement.Clauses[clause.Limit{}.Name()].Expression.(clause.Limit); ok {
+		return l.Offset
+	}
+	return 0
 }

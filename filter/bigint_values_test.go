@@ -1,6 +1,7 @@
 package filter_test
 
 import (
+	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -33,4 +34,23 @@ func TestToMapKeepsBigUnsignedIntegersExact(t *testing.T) {
 	id := m["ID"].(map[string]any)
 	require.Equal(t, big, id["Eq"])
 	require.Equal(t, []any{big, float64(7)}, id["In"])
+}
+
+// At the edges of the integer ranges float64(x) itself is out of range, so a check
+// that converts back gives a platform-dependent answer (arm64 saturates).
+func TestToMapKeepsIntegerRangeEdgesExact(t *testing.T) {
+	type F struct {
+		U *struct{ Eq *uint64 }
+		I *struct{ Eq *int64 }
+	}
+	for _, u := range []uint64{math.MaxUint64, math.MaxUint64 - 1, 1<<63 + 1} {
+		m, err := filter.ToMap(&F{U: &struct{ Eq *uint64 }{Eq: &u}})
+		require.NoError(t, err)
+		require.Equal(t, u, m["U"].(map[string]any)["Eq"])
+	}
+	for _, i := range []int64{math.MaxInt64, math.MinInt64, math.MinInt64 + 1, 1<<53 + 1, -(1<<53 + 1)} {
+		m, err := filter.ToMap(&F{I: &struct{ Eq *int64 }{Eq: &i}})
+		require.NoError(t, err)
+		require.Equal(t, i, m["I"].(map[string]any)["Eq"])
+	}
 }

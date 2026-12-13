@@ -16,12 +16,12 @@ import (
 )
 
 type WkRow struct {
-	ID  int `gorm:"primaryKey"`
-	A   *int
-	B   string `gorm:"not null"`
-	C   *string
-	T   time.Time
-	F   float64
+	ID int `gorm:"primaryKey"`
+	A  *int
+	B  string `gorm:"not null"`
+	C  *string
+	T  time.Time
+	F  float64
 }
 
 // Pages every way a client can (forward, backward, and a window between two
