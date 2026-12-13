@@ -321,8 +321,9 @@ var (
 )
 
 type typeCacheKey struct {
-	// The descriptor's full name, not the Go type: every dynamicpb message shares one.
-	message protoreflect.FullName
+	// The descriptor itself, not the Go type (every dynamicpb message shares one) nor
+	// its full name (a descriptor reloaded at run time keeps the name, not the fields).
+	message protoreflect.MessageDescriptor
 	keyPath string
 }
 
@@ -380,7 +381,7 @@ func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *
 	}
 
 	key := typeCacheKey{
-		message: model.ProtoReflect().Descriptor().FullName(),
+		message: model.ProtoReflect().Descriptor(),
 		keyPath: keyPath,
 	}
 
