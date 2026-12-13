@@ -3,11 +3,15 @@ package cursor
 import (
 	"context"
 	"database/sql/driver"
+	"encoding"
 	"encoding/json"
+	"math"
 	"reflect"
 	"strconv"
+	"unsafe"
 
 	jsoniter "github.com/json-iterator/go"
+	"github.com/modern-go/reflect2"
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
 
@@ -91,6 +95,44 @@ var jsoniterForKeyset = jsoniter.Config{
 	// Numbers decode as json.Number so IDs above 2^53 survive the round trip.
 	UseNumber: true,
 }.Froze()
+
+func init() {
+	jsoniterForKeyset.RegisterExtension(&nonFiniteFloatExtension{})
+}
+
+// nonFiniteFloatExtension writes NaN and ±Infinity, which JSON cannot hold, as the
+// strings PostgreSQL accepts for a float parameter, so such a sort key still pages.
+type nonFiniteFloatExtension struct{ jsoniter.DummyExtension }
+
+func (*nonFiniteFloatExtension) DecorateEncoder(typ reflect2.Type, encoder jsoniter.ValEncoder) jsoniter.ValEncoder {
+	switch typ.Kind() {
+	case reflect.Float32, reflect.Float64:
+		return &nonFiniteFloatEncoder{ValEncoder: encoder, is32: typ.Kind() == reflect.Float32}
+	}
+	return encoder
+}
+
+type nonFiniteFloatEncoder struct {
+	jsoniter.ValEncoder
+	is32 bool
+}
+
+func (e *nonFiniteFloatEncoder) Encode(ptr unsafe.Pointer, stream *jsoniter.Stream) {
+	f := float64(*(*float32)(ptr))
+	if !e.is32 {
+		f = *(*float64)(ptr)
+	}
+	switch {
+	case math.IsNaN(f):
+		stream.WriteString("NaN")
+	case math.IsInf(f, 1):
+		stream.WriteString("Infinity")
+	case math.IsInf(f, -1):
+		stream.WriteString("-Infinity")
+	default:
+		e.ValEncoder.Encode(ptr, stream)
+	}
+}
 
 func JSONMarshal(v any) ([]byte, error) {
 	b, err := jsoniterForKeyset.Marshal(v)
@@ -201,9 +243,15 @@ func decodeKeysetCursors(after, before *string, keys []string) (afterKeyset, bef
 	return afterKeyset, beforeKeyset, nil
 }
 
-// useValuerValues replaces a key that marshalled as an object with the field's
-// driver.Value, when the field is a driver.Valuer such as sql.NullString. A cursor
-// value must be a single value that SQL can compare; the Value is that, or nil for NULL.
+var (
+	jsonMarshalerType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
+	textMarshalerType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
+)
+
+// useValuerValues replaces each key's JSON form with what its column holds, so the
+// next page compares the column with a value of its own kind: a driver.Valuer's Value
+// (such as sql.NullString, or nil for NULL), or the underlying number, string or bool of
+// a basic type whose JSON form differs from it (an int enum with MarshalText).
 func useValuerValues(node any, m map[string]any) error {
 	v := reflect.ValueOf(node)
 	// A finder node wraps the relay node; the fields are on the relay node.
@@ -219,28 +267,54 @@ func useValuerValues(node any, m map[string]any) error {
 	if v.Kind() != reflect.Struct {
 		return nil
 	}
-	for k, val := range m {
-		if _, isObject := val.(map[string]any); !isObject {
-			continue
-		}
+	for k := range m {
 		f := v.FieldByName(k)
 		if !f.IsValid() || !f.CanInterface() {
 			continue
 		}
-		valuer, ok := f.Interface().(driver.Valuer)
-		if !ok {
-			// Value may have a pointer receiver.
-			ptr := reflect.New(f.Type())
-			ptr.Elem().Set(f)
-			if valuer, ok = ptr.Interface().(driver.Valuer); !ok {
-				continue
+		for f.Kind() == reflect.Pointer {
+			if f.IsNil() {
+				break // NULL; the JSON null is already right
 			}
+			if valuer, ok := f.Interface().(driver.Valuer); ok {
+				dv, err := valuer.Value()
+				if err != nil {
+					return errors.Wrapf(err, "failed to get the value of key %q when encoding cursor", k)
+				}
+				m[k] = dv
+				break
+			}
+			f = f.Elem()
 		}
-		dv, err := valuer.Value()
-		if err != nil {
-			return errors.Wrapf(err, "failed to get the value of key %q when encoding cursor", k)
+		if f.Kind() == reflect.Pointer {
+			continue
 		}
-		m[k] = dv
+		// Value may have a pointer receiver.
+		ptr := reflect.New(f.Type())
+		ptr.Elem().Set(f)
+		if valuer, ok := ptr.Interface().(driver.Valuer); ok {
+			dv, err := valuer.Value()
+			if err != nil {
+				return errors.Wrapf(err, "failed to get the value of key %q when encoding cursor", k)
+			}
+			m[k] = dv
+			continue
+		}
+		if !ptr.Type().Implements(jsonMarshalerType) && !ptr.Type().Implements(textMarshalerType) {
+			continue
+		}
+		switch f.Kind() {
+		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+			m[k] = f.Int()
+		case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+			m[k] = f.Uint()
+		case reflect.Float32, reflect.Float64:
+			m[k] = f.Float()
+		case reflect.String:
+			m[k] = f.String()
+		case reflect.Bool:
+			m[k] = f.Bool()
+		}
 	}
 	return nil
 }
