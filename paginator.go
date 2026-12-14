@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"math"
 
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
@@ -107,11 +108,13 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 		return &Connection[T]{}, nil
 	}
 
-	var limit int
-	if req.First != nil {
-		limit = *req.First + 1
-	} else {
-		limit = *req.Last + 1
+	// One more than asked for, to learn whether there is a next (or previous) page.
+	limit := lo.FromPtr(req.First)
+	if req.Last != nil {
+		limit = *req.Last
+	}
+	if limit < math.MaxInt {
+		limit++
 	}
 
 	rsp, err := applyCursorsFunc(ctx, &ApplyCursorsRequest{
