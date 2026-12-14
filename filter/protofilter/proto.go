@@ -68,6 +68,11 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 		opt(options)
 	}
 
+	if options.complexityLimits != nil {
+		if err := checkNesting(protoFilter.ProtoReflect(), options.complexityLimits.MaxNesting); err != nil {
+			return nil, err
+		}
+	}
 	if err := rejectUnknownFields(protoFilter.ProtoReflect(), nil); err != nil {
 		return nil, err
 	}
@@ -104,6 +109,48 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	}
 
 	return filter.Transform(pascalCaseMap, transform)
+}
+
+// checkNesting refuses a message nested deeper than limit messages, the filter itself
+// being 1, as filter.ComplexityLimits.MaxNesting counts its map; 0 means no limit. It
+// runs before the other walks, with an explicit stack.
+func checkNesting(root protoreflect.Message, limit int) error {
+	if limit <= 0 {
+		return nil
+	}
+	type level struct {
+		m     protoreflect.Message
+		depth int
+	}
+	stack := []level{{root, 1}}
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.depth > limit {
+			return errors.Errorf("filter is nested more than %d levels deep", limit)
+		}
+		top.m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+			switch {
+			case fd.IsMap():
+				if fd.MapValue().Message() != nil {
+					v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+						stack = append(stack, level{mv.Message(), top.depth + 1})
+						return true
+					})
+				}
+			case fd.IsList():
+				if fd.Message() != nil {
+					for i := range v.List().Len() {
+						stack = append(stack, level{v.List().Get(i).Message(), top.depth + 1})
+					}
+				}
+			case fd.Message() != nil:
+				stack = append(stack, level{v.Message(), top.depth + 1})
+			}
+			return true
+		})
+	}
+	return nil
 }
 
 // rejectUnknownFields refuses a message that holds unknown fields at any depth. A

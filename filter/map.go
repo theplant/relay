@@ -58,6 +58,19 @@ func ToMap(v any, opts ...ToMapOption) (Map, error) {
 	for _, opt := range opts {
 		opt(options)
 	}
+	if options.complexityLimits != nil {
+		// Checked before serializing: encoding a map costs more the deeper it is.
+		var root map[string]any
+		switch m := v.(type) {
+		case Map:
+			root = m
+		case map[string]any:
+			root = m
+		}
+		if err := checkNesting(root, options.complexityLimits.MaxNesting); err != nil {
+			return nil, err
+		}
+	}
 	data, err := jsoniterForFilter.Marshal(v)
 	if err != nil {
 		return nil, errors.Wrap(err, "marshal filter")

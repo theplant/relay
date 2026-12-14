@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/encoding/protojson"
 
+	"github.com/theplant/relay/filter"
 	"github.com/theplant/relay/filter/protofilter"
 	testdatav1 "github.com/theplant/relay/protorelay/testdata/gen/testdata/v1"
 )
@@ -31,8 +32,9 @@ func TestToMapCostGrowsLinearlyWithNesting(t *testing.T) {
 		data := strings.Repeat(`{"not":`, depth) + `{"name":{"eq":"x"}}` + strings.Repeat("}", depth)
 		require.NoError(t, protojson.Unmarshal([]byte(data), &f))
 		return allocatedBytes(func() {
-			_, err := protofilter.ToMap(&f)
-			require.Error(t, err) // refused by the complexity limit
+			// No MaxNesting, so the walks run in full before the operator count refuses it.
+			_, err := protofilter.ToMap(&f, protofilter.WithComplexityLimits(&filter.ComplexityLimits{MaxLogicalOperators: 5}))
+			require.ErrorContains(t, err, "logical operator count")
 		})
 	}
 	cost(100) // warm up caches so they do not count against the first depth

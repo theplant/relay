@@ -15,6 +15,10 @@ type ComplexityLimits struct {
 	MaxLogicalDepth     int // Maximum nesting depth of logical operators
 	MaxOrBranches       int // Maximum branches in a single Or operator
 	MaxListLength       int // Maximum values in a single list operand such as In or NotIn
+	// MaxNesting is the deepest nesting of objects, the filter itself being 1 and
+	// operand values counted too. It is checked before anything else walks the filter,
+	// so a client cannot make the other checks do work that grows with the depth.
+	MaxNesting int
 }
 
 // ComplexityResult contains the calculated complexity metrics of a filter.
@@ -37,6 +41,7 @@ var (
 		MaxLogicalDepth:     2,
 		MaxOrBranches:       3,
 		MaxListLength:       100,
+		MaxNesting:          32,
 	}
 
 	// StrictLimits provides tighter limits for security-sensitive contexts.
@@ -47,6 +52,7 @@ var (
 		MaxLogicalDepth:     1,
 		MaxOrBranches:       2,
 		MaxListLength:       20,
+		MaxNesting:          32,
 	}
 
 	// RelaxedLimits provides looser limits for trusted/internal use.
@@ -57,6 +63,7 @@ var (
 		MaxLogicalDepth:     3,
 		MaxOrBranches:       5,
 		MaxListLength:       1000,
+		MaxNesting:          32,
 	}
 )
 
@@ -66,6 +73,9 @@ var (
 func CheckComplexity(filterMap map[string]any, limits *ComplexityLimits) error {
 	if limits == nil {
 		return nil
+	}
+	if err := checkNesting(filterMap, limits.MaxNesting); err != nil {
+		return err
 	}
 
 	result, err := CalculateComplexity(filterMap)
@@ -187,5 +197,44 @@ func handleLogicalComplexity(key, lowerKey string, value any, depth int, logical
 		}
 	}
 
+	return nil
+}
+
+// checkNesting refuses a filter nested deeper than limit objects, the root being 1; 0
+// means no limit. It walks with an explicit stack, so any depth costs one linear pass
+// and no call stack.
+func checkNesting(root map[string]any, limit int) error {
+	if limit <= 0 {
+		return nil
+	}
+	type level struct {
+		v     any
+		depth int
+	}
+	stack := []level{{root, 1}}
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		var m map[string]any
+		switch v := top.v.(type) {
+		case Map:
+			m = v
+		case map[string]any:
+			m = v
+		case []any:
+			for _, item := range v {
+				stack = append(stack, level{item, top.depth})
+			}
+			continue
+		default:
+			continue
+		}
+		if top.depth > limit {
+			return errors.Errorf("filter is nested more than %d levels deep", limit)
+		}
+		for _, child := range m {
+			stack = append(stack, level{child, top.depth + 1})
+		}
+	}
 	return nil
 }
