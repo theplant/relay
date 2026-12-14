@@ -208,7 +208,9 @@ func transformMap(
 			if err := transformMap(valueMap, nestedResult, currentPath, currentContainers, transform); err != nil {
 				return errors.Wrapf(err, "field %s", key)
 			}
-			targetMap[output.Key] = nestedResult
+			if err := setKey(targetMap, output.Key, nestedResult, currentPath); err != nil {
+				return err
+			}
 		} else {
 			fieldResult := make(map[string]any)
 			for opKey, opValue := range valueMap {
@@ -229,10 +231,14 @@ func transformMap(
 					return errors.Wrapf(err, "transform key %s", strings.Join(opPath, "."))
 				}
 				if !opOutput.skip() {
-					fieldResult[opOutput.Key] = opOutput.Value
+					if err := setKey(fieldResult, opOutput.Key, opOutput.Value, opPath); err != nil {
+						return err
+					}
 				}
 			}
-			targetMap[output.Key] = fieldResult
+			if err := setKey(targetMap, output.Key, fieldResult, currentPath); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -284,7 +290,9 @@ func handleLogical(
 			}
 			transformedList = append(transformedList, result)
 		}
-		targetMap[output.Key] = transformedList
+		if err := setKey(targetMap, output.Key, transformedList, currentPath); err != nil {
+			return err
+		}
 
 	case "not":
 		subMap, ok := value.(map[string]any)
@@ -296,9 +304,21 @@ func handleLogical(
 		if err := transformMap(subMap, result, currentPath, currentContainers, transform); err != nil {
 			return err
 		}
-		targetMap[output.Key] = result
+		if err := setKey(targetMap, output.Key, result, currentPath); err != nil {
+			return err
+		}
 	}
 
+	return nil
+}
+
+// setKey refuses a key that another key of the same map already became (userId and
+// user_id both become UserID): they are two conditions, and keeping one drops the other.
+func setKey(m map[string]any, key string, value any, path []string) error {
+	if _, ok := m[key]; ok {
+		return errors.Errorf("filter %s: more than one key would become %q", strings.Join(path, "."), key)
+	}
+	m[key] = value
 	return nil
 }
 
