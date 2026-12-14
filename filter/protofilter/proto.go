@@ -450,7 +450,9 @@ func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *
 	info := &typeInfo{}
 	if fd != nil {
 		info.isList = fd.IsList()
-		info.isBytes = fd.Kind() == protoreflect.BytesKind
+		// protojson writes the BytesValue wrapper as base64 text too.
+		info.isBytes = fd.Kind() == protoreflect.BytesKind ||
+			(fd.Message() != nil && fd.Message().FullName() == "google.protobuf.BytesValue")
 		if fd.Enum() != nil {
 			info.enum = dynamicpb.NewEnumType(fd.Enum())
 		}
