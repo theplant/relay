@@ -1,0 +1,45 @@
+syntax = "proto3";
+
+package testdata.v1;
+
+option go_package = "github.com/theplant/relay/protorelay/testdata/gen/testdata/v1;testdatav1";
+
+// Filters whose operators use implicit presence or bytes, for tests only.
+
+enum PresenceStatus {
+  PRESENCE_STATUS_UNSPECIFIED = 0;
+  PRESENCE_STATUS_A = 1;
+  PRESENCE_STATUS_B = 2;
+}
+
+message PresenceFilter {
+  // Operators without optional, which ToMap refuses: an unset one is its zero value.
+  message NameFilter {
+    string eq = 1;
+    string contains = 2;
+  }
+
+  message StatusFilter {
+    PresenceStatus eq = 1;
+    repeated PresenceStatus in = 2;
+  }
+
+  message ScoreFilter {
+    int32 gt = 1;
+    int32 lt = 2;
+  }
+
+  message HashFilter {
+    optional bytes eq = 1;
+    repeated bytes in = 2;
+  }
+
+  repeated PresenceFilter and = 1;
+  repeated PresenceFilter or = 2;
+  optional PresenceFilter not = 3;
+
+  optional NameFilter name = 101;
+  optional StatusFilter status = 102;
+  optional ScoreFilter score = 103;
+  optional HashFilter hash = 104;
+}
