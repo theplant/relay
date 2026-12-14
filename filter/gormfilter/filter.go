@@ -554,11 +554,6 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 		return nil, err
 	}
 
-	// Render the subquery with a mark for each bound value; Build puts the values back
-	// through the outer statement, so they get its placeholders.
-	originalDialector := subQuery.Statement.Dialector
-	subQuery.Statement.Dialector = &varMarkDialector{Dialector: originalDialector}
-
 	var localColumn, subQueryColumn clause.Column
 	var localField, subQueryField *schema.Field
 
@@ -584,10 +579,8 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 		subQuery = subQuery.Where(clause.Neq{Column: subQueryColumn, Value: nil})
 	}
 
-	dryRun := subQuery.
-		Clauses(clause.Select{Columns: []clause.Column{subQueryColumn}}).
-		Session(&gorm.Session{DryRun: true}).
-		Find(nil)
+	subQuery = subQuery.Clauses(clause.Select{Columns: []clause.Column{subQueryColumn}})
+	dryRun := subQuery.Session(&gorm.Session{DryRun: true}).Find(nil)
 	// A callback (a plugin's check, say) may refuse the subquery; running the outer
 	// query without what it asked for would be wrong.
 	if err := dryRun.Error; err != nil {
@@ -602,6 +595,7 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 		},
 		LocalColumn:   localColumn,
 		LocalNullable: !neverNull(localField),
+		subQuery:      subQuery,
 	}, nil
 }
 
@@ -609,29 +603,15 @@ func neverNull(f *schema.Field) bool {
 	return f.PrimaryKey || f.NotNull
 }
 
-// varMark stands for a bound value in a rendered subquery. It is not "?", which a raw
-// column can hold literally (a string literal, the jsonb ? operator): re-reading "?"
-// as placeholders would hand every value after it to the wrong one.
-const varMark = "\x00"
-
-// varMarkDialector wraps any dialector to write varMark for each bound value.
-type varMarkDialector struct {
-	gorm.Dialector
-}
-
-func (d *varMarkDialector) BindVarTo(writer clause.Writer, stmt *gorm.Statement, v any) {
-	_, _ = writer.WriteString(varMark)
-}
-
-// buildSubquery writes the rendered subquery, adding each bound value where its mark is.
+// buildSubquery writes the subquery. GORM renders a *gorm.DB bound as a value with
+// the outer statement's placeholders, and a *gorm.DB nested in it the same way;
+// rendering it to text first and putting the values back would misplace them.
 func (in *RelationshipInExpr) buildSubquery(builder clause.Builder) {
-	parts := strings.Split(in.SQL, varMark)
-	for i, part := range parts {
-		_, _ = builder.WriteString(part)
-		if i < len(parts)-1 && i < len(in.Vars) {
-			builder.AddVar(builder, in.Vars[i])
-		}
+	if in.subQuery == nil {
+		in.Expr.Build(builder)
+		return
 	}
+	builder.AddVar(builder, in.subQuery)
 }
 
 // RelationshipInExpr represents an IN subquery expression for relationship filters (BelongsTo, HasOne)
@@ -641,6 +621,8 @@ type RelationshipInExpr struct {
 	// LocalNullable says LocalColumn can be NULL; the expression then checks for it
 	// so that it stays true or false and never unknown.
 	LocalNullable bool
+
+	subQuery *gorm.DB
 }
 
 func (in *RelationshipInExpr) Build(builder clause.Builder) {
