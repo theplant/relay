@@ -258,6 +258,10 @@ func (a *KeysetFinder[T]) Find(ctx context.Context, after, before *map[string]an
 	}
 
 	db := a.db.WithContext(ctx)
+	db, err := refuseOffset(db, 0)
+	if err != nil {
+		return nil, err
+	}
 
 	basedOnModel, err := shouldBasedOnModel[T](db)
 	if err != nil {
@@ -336,6 +340,10 @@ func (a *KeysetFinder[T]) Find(ctx context.Context, after, before *map[string]an
 
 func (a *KeysetFinder[T]) Count(ctx context.Context) (int, error) {
 	db := a.db.WithContext(ctx)
+	db, err := refuseOffset(db, 0)
+	if err != nil {
+		return 0, err
+	}
 
 	basedOnModel, err := shouldBasedOnModel[T](db)
 	if err != nil {
