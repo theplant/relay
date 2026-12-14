@@ -74,6 +74,9 @@ type ApplyCursorsFunc[T any] func(ctx context.Context, req *ApplyCursorsRequest)
 // https://relay.dev/graphql/connections.htm#sec-Pagination-algorithm
 // https://relay.dev/graphql/connections.htm#sec-undefined.PageInfo.Fields
 func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsFunc ApplyCursorsFunc[T]) (*Connection[T], error) {
+	if req == nil {
+		return nil, errors.New("paginate request must not be nil")
+	}
 	if req.First == nil && req.Last == nil {
 		return nil, errors.New("first or last must be set")
 	}
@@ -120,6 +123,9 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	})
 	if err != nil {
 		return nil, err
+	}
+	if rsp == nil {
+		return nil, errors.New("ApplyCursorsFunc returned a nil response without an error")
 	}
 
 	lazyEdges := rsp.LazyEdges
