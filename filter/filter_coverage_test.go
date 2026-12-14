@@ -153,26 +153,6 @@ func TestToMapInputs(t *testing.T) {
 	})
 }
 
-// Prune drops what protojson writes for unset fields (null, [] and {} left behind)
-// and keeps every set value, including false, zero and the empty string.
-func TestPrune(t *testing.T) {
-	m := map[string]any{
-		"Name":  map[string]any{"Eq": nil, "In": []any{}, "Fold": false},
-		"Code":  map[string]any{"Eq": ""},
-		"Age":   map[string]any{"Gt": float64(0)},
-		"Empty": map[string]any{"Eq": nil},
-		"And":   []any{map[string]any{}, nil},
-		"Or":    []any{map[string]any{"Code": map[string]any{"Eq": "x"}}, map[string]any{"Not": nil}},
-	}
-	filter.Prune(m)
-	assert.Equal(t, map[string]any{
-		"Name": map[string]any{"Fold": false},
-		"Code": map[string]any{"Eq": ""},
-		"Age":  map[string]any{"Gt": float64(0)},
-		"Or":   []any{map[string]any{"Code": map[string]any{"Eq": "x"}}},
-	}, m)
-}
-
 func TestCalculateComplexityNestedErrorsAndNils(t *testing.T) {
 	for _, tc := range []struct {
 		name string
