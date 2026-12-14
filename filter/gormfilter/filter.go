@@ -402,6 +402,9 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 	if err != nil {
 		return nil, errors.Wrapf(err, "field column func failed for field %q", fieldName)
 	}
+	if output == nil || output.Column == nil {
+		return nil, errors.Errorf("field column func returned no column for field %q", fieldName)
+	}
 
 	column := output.Column
 	if name, ok := column.(string); ok {
