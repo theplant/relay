@@ -51,7 +51,7 @@ func WithComplexityLimits(limits *filter.ComplexityLimits) ToMapOption {
 // operator is refused instead of dropped, so "id: {in: []}" is an error. A nil In
 // next to another operator of the same field is dropped silently. A restriction the
 // server must enforce belongs in a Where on the db, not in the filter.
-func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (map[string]any, error) {
+func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, error) {
 	if lo.IsNil(protoFilter) {
 		return nil, nil
 	}

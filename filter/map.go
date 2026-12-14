@@ -20,6 +20,15 @@ var jsoniterForFilter = jsoniter.Config{
 	UseNumber: true,
 }.Froze()
 
+// Map is a filter map whose keys were produced by server code: ToMap from a typed
+// filter struct, or protofilter.ToMap from a proto message. Transform also returns a
+// Map but keeps whatever keys its input and hook give it, so call it only on a map
+// whose keys the server controls. gormfilter.Scope
+// accepts a Map but refuses a plain map[string]any, because a map decoded straight from a
+// client can name any column of the model, including ones the API never returns.
+// Convert with Map(m) only when the server built every key of m itself.
+type Map map[string]any
+
 // ToMapOption configures ToMap.
 type ToMapOption func(*toMapOptions)
 
@@ -32,15 +41,14 @@ func WithComplexityLimits(limits *ComplexityLimits) ToMapOption {
 	return func(o *toMapOptions) { o.complexityLimits = limits }
 }
 
-// ToMap converts a filter to a map[string]any. A typed filter usually comes straight
-// from a client, so it is checked against DefaultLimits unless WithComplexityLimits
-// says otherwise.
+// ToMap converts a filter to a Map. A typed filter usually comes straight from a
+// client, so it is checked against DefaultLimits unless WithComplexityLimits says otherwise.
 //
 // WARNING: an empty, non-nil In or Or is refused, and so is a field filter that is
 // set but has no operator, which is what {In: nil} alone amounts to. A nil In or Or
 // next to another operator is dropped, exactly like one that was never set. A
 // restriction the server must enforce belongs in a Where on the db, not in v.
-func ToMap(v any, opts ...ToMapOption) (map[string]any, error) {
+func ToMap(v any, opts ...ToMapOption) (Map, error) {
 	if v == nil {
 		return nil, nil
 	}
@@ -63,7 +71,7 @@ func ToMap(v any, opts ...ToMapOption) (map[string]any, error) {
 	if err := CheckComplexity(filterMap, options.complexityLimits); err != nil {
 		return nil, err
 	}
-	return filterMap, nil
+	return Map(filterMap), nil
 }
 
 // restoreNumbers turns every json.Number back into a float64, as a plain decode gives,
