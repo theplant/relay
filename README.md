@@ -6,7 +6,7 @@
 
 - **Supports keyset-based and offset-based pagination**: You can freely choose high-performance keyset pagination based on multiple indexed columns, or use offset pagination.
 - **Optional cursor encryption**: Supports encrypting cursors using `GCM(AES)` or `Base64` to ensure the security of pagination information.
-- **Flexible query strategies**: Optionally skip the `TotalCount` query to improve performance, especially in large datasets.
+- **Flexible query strategies**: Optionally skip the `TotalCount` query to improve performance, especially in large datasets. It runs a `COUNT(*)` over the whole filtered set on every request unless skipped, and relay cannot tell whether your client shows a total, so endpoints that do not display one should set `relay.WithSkip(ctx, relay.Skip{TotalCount: true})`.
 - **Non-generic support**: Even without using Go generics, you can paginate using the `any` type for flexible use cases.
 - **Computed fields**: Add database-level calculated fields using SQL expressions for sorting and pagination.
 - **Powerful filtering**: Type-safe filtering with support for comparison operators, string matching, logical combinations, and relationship filtering.
