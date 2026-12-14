@@ -68,16 +68,21 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 		opt(options)
 	}
 
-	if err := rejectUnknownFields(protoFilter.ProtoReflect(), ""); err != nil {
+	if options.complexityLimits != nil {
+		if err := checkNesting(protoFilter.ProtoReflect(), options.complexityLimits.MaxNesting); err != nil {
+			return nil, err
+		}
+	}
+	if err := rejectUnknownFields(protoFilter.ProtoReflect(), nil); err != nil {
 		return nil, err
 	}
-	if err := rejectEmptyLists(reflect.ValueOf(protoFilter), ""); err != nil {
+	if err := rejectEmptyLists(reflect.ValueOf(protoFilter), nil); err != nil {
 		return nil, err
 	}
 	if err := rejectEmptyMessages(protoFilter); err != nil {
 		return nil, err
 	}
-	if err := rejectImplicitOperators(protoFilter.ProtoReflect(), ""); err != nil {
+	if err := rejectImplicitOperators(protoFilter.ProtoReflect(), nil); err != nil {
 		return nil, err
 	}
 
@@ -106,36 +111,75 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 	return filter.Transform(pascalCaseMap, transform)
 }
 
+// checkNesting refuses a message nested deeper than limit messages, the filter itself
+// being 1, as filter.ComplexityLimits.MaxNesting counts its map; 0 means no limit. It
+// runs before the other walks, with an explicit stack.
+func checkNesting(root protoreflect.Message, limit int) error {
+	if limit <= 0 {
+		return nil
+	}
+	type level struct {
+		m     protoreflect.Message
+		depth int
+	}
+	stack := []level{{root, 1}}
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if top.depth > limit {
+			return errors.Errorf("filter is nested more than %d levels deep", limit)
+		}
+		top.m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
+			switch {
+			case fd.IsMap():
+				if fd.MapValue().Message() != nil {
+					v.Map().Range(func(_ protoreflect.MapKey, mv protoreflect.Value) bool {
+						stack = append(stack, level{mv.Message(), top.depth + 1})
+						return true
+					})
+				}
+			case fd.IsList():
+				if fd.Message() != nil {
+					for i := range v.List().Len() {
+						stack = append(stack, level{v.List().Get(i).Message(), top.depth + 1})
+					}
+				}
+			case fd.Message() != nil:
+				stack = append(stack, level{v.Message(), top.depth + 1})
+			}
+			return true
+		})
+	}
+	return nil
+}
+
 // rejectUnknownFields refuses a message that holds unknown fields at any depth. A
 // client on a newer schema can send conditions this server does not know: decoded
 // from binary they are kept as unknown fields, which the map cannot show, and
 // dropping them would match more rows than asked for.
-func rejectUnknownFields(m protoreflect.Message, path string) error {
+func rejectUnknownFields(m protoreflect.Message, path *errPath) error {
 	if raw := m.GetUnknown(); len(raw) > 0 {
 		where := "filter"
-		if path != "" {
-			where += " " + path
+		if path != nil {
+			where += " " + path.String()
 		}
 		return errors.Errorf("%s has fields this server does not know (field numbers %v); refusing instead of dropping their conditions", where, unknownFieldNumbers(raw))
 	}
 	var err error
 	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
-		p := filter.Capitalize(fd.JSONName())
-		if path != "" {
-			p = path + "." + p
-		}
+		p := path.child(filter.Capitalize(fd.JSONName()))
 		switch {
 		case fd.IsMap():
 			if fd.MapValue().Message() != nil {
 				v.Map().Range(func(k protoreflect.MapKey, mv protoreflect.Value) bool {
-					err = rejectUnknownFields(mv.Message(), fmt.Sprintf("%s[%v]", p, k.Interface()))
+					err = rejectUnknownFields(mv.Message(), p.child(fmt.Sprintf("[%v]", k.Interface())))
 					return err == nil
 				})
 			}
 		case fd.IsList():
 			if fd.Message() != nil {
 				for i := range v.List().Len() {
-					if err = rejectUnknownFields(v.List().Get(i).Message(), fmt.Sprintf("%s[%d]", p, i)); err != nil {
+					if err = rejectUnknownFields(v.List().Get(i).Message(), p.child(fmt.Sprintf("[%d]", i))); err != nil {
 						break
 					}
 				}
@@ -172,7 +216,7 @@ func unknownFieldNumbers(raw protoreflect.RawFields) []protowire.Number {
 // An empty item of And or Or is refused too: pruning it narrows an Or, which under a
 // Not widens the result. Operator fields (Eq, Gte, ...) hold values, not filters, and
 // are not looked into: a Timestamp at the Unix epoch is all zero and still a value.
-func rejectEmptyLists(v reflect.Value, path string) error {
+func rejectEmptyLists(v reflect.Value, path *errPath) error {
 	for v.Kind() == reflect.Pointer || v.Kind() == reflect.Interface {
 		if v.IsNil() {
 			return nil
@@ -188,10 +232,7 @@ func rejectEmptyLists(v reflect.Value, path string) error {
 			continue
 		}
 		f := v.Field(i)
-		p := sf.Name
-		if path != "" {
-			p = path + "." + sf.Name
-		}
+		p := path.child(sf.Name)
 		if operatorFields[sf.Name] {
 			if sf.Name == "In" && f.Kind() == reflect.Slice && !f.IsNil() && f.Len() == 0 {
 				return errors.Errorf("filter %s is an empty list, which matches nothing; leave it nil to not filter", p)
@@ -237,10 +278,10 @@ func rejectEmptyMessages(protoFilter proto.Message) error {
 	if err := json.Unmarshal(data, &v); err != nil {
 		return errors.Wrap(err, "unmarshal json")
 	}
-	return rejectEmptyObjects(v, "")
+	return rejectEmptyObjects(v, nil)
 }
 
-func rejectEmptyObjects(v any, path string) error {
+func rejectEmptyObjects(v any, path *errPath) error {
 	switch v := v.(type) {
 	case map[string]any:
 		for k, child := range v {
@@ -248,10 +289,7 @@ func rejectEmptyObjects(v any, path string) error {
 			if operatorFields[key] {
 				continue
 			}
-			p := key
-			if path != "" {
-				p = path + "." + key
-			}
+			p := path.child(key)
 			if m, ok := child.(map[string]any); ok && len(m) == 0 {
 				return errors.Errorf("field %q filter has no operators specified; leave it unset to not filter", p)
 			}
@@ -276,17 +314,14 @@ func rejectEmptyObjects(v any, path string) error {
 // without optional. proto3 cannot tell such an operator left unset from one set to its
 // zero value, so {Gt: 0, Lt: 10} would be read as Lt 10 alone and match more rows.
 // Fold is exempt: unset and false mean the same.
-func rejectImplicitOperators(m protoreflect.Message, path string) error {
+func rejectImplicitOperators(m protoreflect.Message, path *errPath) error {
 	var err error
 	m.Range(func(fd protoreflect.FieldDescriptor, v protoreflect.Value) bool {
 		key := filter.Capitalize(fd.JSONName())
 		if fd.Message() == nil || fd.IsMap() || operatorFields[key] {
 			return true
 		}
-		p := key
-		if path != "" {
-			p = path + "." + key
-		}
+		p := path.child(key)
 		if fd.IsList() {
 			l := v.List()
 			for i := 0; i < l.Len() && err == nil; i++ {
@@ -312,6 +347,31 @@ func rejectImplicitOperators(m protoreflect.Message, path string) error {
 		return true
 	})
 	return err
+}
+
+// errPath is a filter path built one key at a time and joined only for an error
+// message. Joining at every level copies the whole path again, which makes a deeply
+// nested filter cost quadratic time before the complexity limit can refuse it.
+type errPath struct {
+	parent *errPath
+	key    string
+}
+
+func (p *errPath) child(key string) *errPath { return &errPath{parent: p, key: key} }
+
+func (p *errPath) String() string {
+	var keys []string
+	for ; p != nil; p = p.parent {
+		keys = append(keys, p.key)
+	}
+	var b strings.Builder
+	for i := len(keys) - 1; i >= 0; i-- {
+		if i < len(keys)-1 && !strings.HasPrefix(keys[i], "[") {
+			b.WriteByte('.')
+		}
+		b.WriteString(keys[i])
+	}
+	return b.String()
 }
 
 // isFieldFilter reports whether md holds operators (Eq, In, ...) rather than nested filters.
