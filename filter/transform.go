@@ -124,21 +124,30 @@ func (o *TransformOutput) skip() bool {
 // TransformFunc is a function that transforms keys and values.
 type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
-// Transform applies transformations to a filter map. Its result is pruned like ToMap's,
-// and refused where pruning would widen the query (see ToMap), because gormfilter.Scope
-// trusts the Map it returns. Pass a map without empty lists standing for unset fields.
+// Transform applies transformations to a filter map.
+//
+// A copy of the input is pruned like ToMap's (the input itself is only read) and refused where pruning would widen
+// the query (see ToMap). The output is checked again, because a hook can rename or
+// skip keys: a field filter a hook left empty (say, its condition was moved to a
+// sibling key) is dropped, but an And/Or item, a Not or the whole filter left with
+// no condition is refused, since dropping it would widen the result.
 func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
+	}
+	sourceMap = cloneFilter(sourceMap).(map[string]any)
+	if err := pruneFilter(sourceMap, "", false); err != nil {
+		return nil, err
 	}
 	rootMap := make(map[string]any)
 	if err := transformMap(sourceMap, rootMap, nil, nil, transform); err != nil {
 		return nil, err
 	}
-	// Check the output: its keys are the ones Scope reads, and a hook that skips a key
-	// can leave an Or item or a Not empty.
-	if err := pruneFilter(rootMap, ""); err != nil {
+	if err := pruneFilter(rootMap, "", true); err != nil {
 		return nil, err
+	}
+	if len(rootMap) == 0 && len(sourceMap) > 0 {
+		return nil, errors.New("filter has no condition left after transform, which is true for every row")
 	}
 	return Map(rootMap), nil
 }
@@ -427,5 +436,26 @@ func WithSmartPascalCase() func(next TransformFunc) TransformFunc {
 			output.Key = SmartPascalCase(input.KeyPath.Last())
 			return output, nil
 		}
+	}
+}
+
+// cloneFilter copies the maps and lists of a filter, so pruning the copy leaves the
+// caller's filter, which may be shared across requests, untouched.
+func cloneFilter(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(val))
+		for k, item := range val {
+			m[k] = cloneFilter(item)
+		}
+		return m
+	case []any:
+		l := make([]any, len(val))
+		for i, item := range val {
+			l[i] = cloneFilter(item)
+		}
+		return l
+	default:
+		return v
 	}
 }

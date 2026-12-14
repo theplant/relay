@@ -93,3 +93,102 @@ func TestToMapRefusesWhatPruningWouldEmpty(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, m)
 }
+
+func sameKey(in *filter.TransformInput) (*filter.TransformOutput, error) {
+	return &filter.TransformOutput{Key: in.KeyPath.Last(), Value: in.Value}, nil
+}
+
+// Transform refuses on its input what ToMap refuses, in any key case.
+func TestTransformRefusesEmptyListsAndHollowFilters(t *testing.T) {
+	_, err := filter.Transform(map[string]any{"ID": map[string]any{"In": []any{}}}, sameKey)
+	require.ErrorContains(t, err, "filter ID.In is an empty list")
+
+	_, err = filter.Transform(map[string]any{"Or": []any{map[string]any{}}}, sameKey)
+	require.ErrorContains(t, err, "filter Or has an empty item")
+
+	_, err = filter.Transform(map[string]any{"or": []any{}}, sameKey)
+	require.ErrorContains(t, err, "filter or is an empty list")
+
+	_, err = filter.Transform(map[string]any{"id": map[string]any{"in": []any{}}}, sameKey)
+	require.ErrorContains(t, err, "filter id.in is an empty list")
+
+	_, err = filter.Transform(map[string]any{"id": map[string]any{}}, sameKey)
+	require.ErrorContains(t, err, `field "id" filter has no operators specified`)
+
+	_, err = filter.Transform(map[string]any{"not": map[string]any{"name": map[string]any{"fold": true}}}, sameKey)
+	require.ErrorContains(t, err, `field "not.name" filter has no operators specified`)
+}
+
+// A hook that moves a field's condition to a sibling key leaves the original field
+// filter empty. That one is dropped: the condition still applies under the new key.
+func TestTransformDropsAFieldFilterAHookMovedElsewhere(t *testing.T) {
+	hashEmail := func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		if len(in.KeyPath) >= 2 && in.KeyPath[len(in.KeyPath)-2] == "Email" && in.KeyPath.Last() == "Eq" {
+			parent := in.ContainerAt(len(in.Containers) - 2).(map[string]any)
+			parent["EmailHash"] = map[string]any{"Eq": "hash(" + in.Value.(string) + ")"}
+			return nil, nil
+		}
+		return sameKey(in)
+	}
+
+	m, err := filter.Transform(map[string]any{"Email": map[string]any{"Eq": "a@example.com"}}, hashEmail)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"EmailHash": map[string]any{"Eq": "hash(a@example.com)"}}, map[string]any(m))
+
+	m, err = filter.Transform(map[string]any{"Or": []any{
+		map[string]any{"Email": map[string]any{"Eq": "a@example.com"}},
+		map[string]any{"Name": map[string]any{"Eq": "bob"}},
+	}}, hashEmail)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"Or": []any{
+		map[string]any{"EmailHash": map[string]any{"Eq": "hash(a@example.com)"}},
+		map[string]any{"Name": map[string]any{"Eq": "bob"}},
+	}}, map[string]any(m))
+}
+
+// A hook that skips a key can leave an Or item, a Not or the whole filter with no
+// condition. Dropping any of those would widen the result, so it is refused.
+func TestTransformRefusesWhatAHookLeftWithNoCondition(t *testing.T) {
+	skipOwner := func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		if in.KeyPath.Last() == "Owner" {
+			return nil, nil
+		}
+		return sameKey(in)
+	}
+	_, err := filter.Transform(map[string]any{"Or": []any{
+		map[string]any{"Owner": map[string]any{"Eq": "x"}},
+		map[string]any{"Name": map[string]any{"Eq": "bob"}},
+	}}, skipOwner)
+	require.ErrorContains(t, err, "filter Or has an empty item")
+
+	_, err = filter.Transform(map[string]any{"Not": map[string]any{"Owner": map[string]any{"Eq": "bob"}}}, skipOwner)
+	require.ErrorContains(t, err, `field "Not" filter has no operators specified`)
+
+	_, err = filter.Transform(map[string]any{"Owner": map[string]any{"Eq": "bob"}}, skipOwner)
+	require.ErrorContains(t, err, "no condition left after transform")
+
+	m, err := filter.Transform(map[string]any{}, skipOwner)
+	require.NoError(t, err)
+	require.Empty(t, m)
+}
+
+// Only an operand list or And may be empty and dropped. A Not or a field given an
+// empty list is malformed; dropping it would leave no condition, true for every row.
+func TestTransformRefusesAnEmptyListWhereAFilterBelongs(t *testing.T) {
+	keep := func(in *filter.TransformInput) (*filter.TransformOutput, error) {
+		return &filter.TransformOutput{Key: in.KeyPath.Last(), Value: in.Value}, nil
+	}
+	for _, src := range []map[string]any{
+		{"Not": []any{}},
+		{"Name": []any{}},
+		{"And": []any{map[string]any{"Not": []any{}}}},
+		{"Company": map[string]any{"Name": []any{}}},
+	} {
+		_, err := filter.Transform(src, keep)
+		require.Error(t, err, "%v", src)
+	}
+
+	m, err := filter.Transform(map[string]any{"And": []any{}, "Name": map[string]any{"NotIn": []any{}, "Eq": "x"}}, keep)
+	require.NoError(t, err)
+	require.Equal(t, filter.Map{"Name": map[string]any{"Eq": "x"}}, m)
+}
