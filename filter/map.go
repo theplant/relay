@@ -1,6 +1,8 @@
 package filter
 
 import (
+	"encoding/json"
+
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
 )
@@ -14,6 +16,8 @@ var jsoniterForFilter = jsoniter.Config{
 	SortMapKeys:            true,
 	ValidateJsonRawMessage: true,
 	TagKey:                 TagKey,
+	// Numbers decode as json.Number so integers above 2^53 survive; see restoreNumbers.
+	UseNumber: true,
 }.Froze()
 
 // ToMap converts a filter to a map[string]any.
@@ -34,10 +38,34 @@ func ToMap(v any) (map[string]any, error) {
 	if err := jsoniterForFilter.Unmarshal(data, &filterMap); err != nil {
 		return nil, errors.Wrap(err, "unmarshal filter to map")
 	}
+	restoreNumbers(filterMap)
 	if err := pruneFilter(filterMap, ""); err != nil {
 		return nil, err
 	}
 	return filterMap, nil
+}
+
+// restoreNumbers turns every json.Number back into a float64, as a plain decode gives,
+// except an integer a float64 cannot hold exactly (beyond 2^53), which stays an int64.
+// Without that, an Eq on such an ID would be rounded and match a neighbouring row.
+func restoreNumbers(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		for k, item := range val {
+			val[k] = restoreNumbers(item)
+		}
+	case []any:
+		for i, item := range val {
+			val[i] = restoreNumbers(item)
+		}
+	case json.Number:
+		if i, err := val.Int64(); err == nil && int64(float64(i)) != i {
+			return i
+		}
+		f, _ := val.Float64()
+		return f
+	}
+	return v
 }
 
 // pruneFilter removes the unset parts of a filter map (nil values, and empty lists
