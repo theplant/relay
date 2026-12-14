@@ -136,14 +136,14 @@ func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 		return nil, nil
 	}
 	sourceMap = cloneFilter(sourceMap).(map[string]any)
-	if err := pruneFilter(sourceMap, "", false); err != nil {
+	if err := pruneFilter(sourceMap, nil, false); err != nil {
 		return nil, err
 	}
 	rootMap := make(map[string]any)
 	if err := transformMap(sourceMap, rootMap, nil, nil, transform); err != nil {
 		return nil, err
 	}
-	if err := pruneFilter(rootMap, "", true); err != nil {
+	if err := pruneFilter(rootMap, nil, true); err != nil {
 		return nil, err
 	}
 	if len(rootMap) == 0 && len(sourceMap) > 0 {

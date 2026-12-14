@@ -3,6 +3,7 @@ package filter
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
@@ -66,7 +67,7 @@ func ToMap(v any, opts ...ToMapOption) (Map, error) {
 		return nil, errors.Wrap(err, "unmarshal filter to map")
 	}
 	restoreNumbers(filterMap)
-	if err := pruneFilter(filterMap, "", false); err != nil {
+	if err := pruneFilter(filterMap, nil, false); err != nil {
 		return nil, err
 	}
 	if err := CheckComplexity(filterMap, options.complexityLimits); err != nil {
@@ -124,12 +125,9 @@ func restoreNumbers(v any) any {
 //
 // The root map may end up empty: that is no filter. Operator values are not filters
 // and are left as they are.
-func pruneFilter(m map[string]any, path string, dropEmptyFields bool) error {
+func pruneFilter(m map[string]any, path *errPath, dropEmptyFields bool) error {
 	for k, v := range m {
-		p := k
-		if path != "" {
-			p = path + "." + k
-		}
+		p := path.child(k)
 		name := pascalKey(k)
 		switch val := v.(type) {
 		case nil:
@@ -178,6 +176,31 @@ func pruneFilter(m map[string]any, path string, dropEmptyFields bool) error {
 		}
 	}
 	return nil
+}
+
+// errPath is a filter path built one key at a time and joined only for an error
+// message. Joining at every level copies the whole path again, which makes a deeply
+// nested filter cost quadratic time before the complexity limit can refuse it.
+type errPath struct {
+	parent *errPath
+	key    string
+}
+
+func (p *errPath) child(key string) *errPath { return &errPath{parent: p, key: key} }
+
+func (p *errPath) String() string {
+	var keys []string
+	for ; p != nil; p = p.parent {
+		keys = append(keys, p.key)
+	}
+	var b strings.Builder
+	for i := len(keys) - 1; i >= 0; i-- {
+		if i < len(keys)-1 && !strings.HasPrefix(keys[i], "[") {
+			b.WriteByte('.')
+		}
+		b.WriteString(keys[i])
+	}
+	return b.String()
 }
 
 // holdsCondition reports whether a pruned filter map has anything but Fold, which is
