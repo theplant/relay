@@ -275,6 +275,8 @@ The filter package provides the following types and operators:
 
 ### Accepted Inputs and Limits
 
+`filter.ToMap` and `protofilter.ToMap` check a filter against `filter.DefaultLimits` (depth, field count, logical operators, OR branches, and the length of a list operand such as `In`: 100 values by default). A limit left at zero in your own `ComplexityLimits` is not enforced. Pass `WithComplexityLimits(...)` to change the limits, or `nil` to turn the check off. `gormfilter.Scope` checks a typed filter you hand it the same way. A server that builds a long `In` or a wide `Or` itself passes `gormfilter.WithComplexityLimits(nil)` (or its own limits) to `Scope`.
+
 Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
 
 An empty `In` or `Or` is an error, and so is a field filter left with no operator; a nil list next to another operator is silently dropped. See [A nil `In` or `Or` is not "none of these"](#a-nil-in-or-or-is-not-none-of-these) before you build a filter in server code.

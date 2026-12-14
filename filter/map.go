@@ -20,15 +20,33 @@ var jsoniterForFilter = jsoniter.Config{
 	UseNumber: true,
 }.Froze()
 
-// ToMap converts a filter to a map[string]any.
+// ToMapOption configures ToMap.
+type ToMapOption func(*toMapOptions)
+
+type toMapOptions struct {
+	complexityLimits *ComplexityLimits
+}
+
+// WithComplexityLimits replaces the DefaultLimits ToMap checks against; nil turns the check off.
+func WithComplexityLimits(limits *ComplexityLimits) ToMapOption {
+	return func(o *toMapOptions) { o.complexityLimits = limits }
+}
+
+// ToMap converts a filter to a map[string]any. A typed filter usually comes straight
+// from a client, so it is checked against DefaultLimits unless WithComplexityLimits
+// says otherwise.
 //
 // WARNING: an empty, non-nil In or Or is refused, and so is a field filter that is
 // set but has no operator, which is what {In: nil} alone amounts to. A nil In or Or
 // next to another operator is dropped, exactly like one that was never set. A
 // restriction the server must enforce belongs in a Where on the db, not in v.
-func ToMap(v any) (map[string]any, error) {
+func ToMap(v any, opts ...ToMapOption) (map[string]any, error) {
 	if v == nil {
 		return nil, nil
+	}
+	options := &toMapOptions{complexityLimits: DefaultLimits}
+	for _, opt := range opts {
+		opt(options)
 	}
 	data, err := jsoniterForFilter.Marshal(v)
 	if err != nil {
@@ -40,6 +58,9 @@ func ToMap(v any) (map[string]any, error) {
 	}
 	restoreNumbers(filterMap)
 	if err := pruneFilter(filterMap, ""); err != nil {
+		return nil, err
+	}
+	if err := CheckComplexity(filterMap, options.complexityLimits); err != nil {
 		return nil, err
 	}
 	return filterMap, nil
