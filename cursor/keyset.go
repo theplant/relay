@@ -2,6 +2,8 @@ package cursor
 
 import (
 	"context"
+	"encoding/json"
+	"strconv"
 
 	jsoniter "github.com/json-iterator/go"
 	"github.com/pkg/errors"
@@ -86,6 +88,16 @@ var jsoniterForKeyset = jsoniter.Config{
 	TagKey:                 KeysetTagKey,
 }.Froze()
 
+// jsoniterForCursor reads cursor maps: numbers decode as json.Number so IDs above
+// 2^53 survive the round trip. The exported JSONUnmarshal keeps float64.
+var jsoniterForCursor = jsoniter.Config{
+	EscapeHTML:             true,
+	SortMapKeys:            true,
+	ValidateJsonRawMessage: true,
+	TagKey:                 KeysetTagKey,
+	UseNumber:              true,
+}.Froze()
+
 func JSONMarshal(v any) ([]byte, error) {
 	b, err := jsoniterForKeyset.Marshal(v)
 	if err != nil {
@@ -108,7 +120,7 @@ func EncodeKeysetCursor(node any, keys []string) (string, error) {
 	}
 
 	m := make(map[string]any)
-	if err := JSONUnmarshal(b, &m); err != nil {
+	if err := jsoniterForCursor.Unmarshal(b, &m); err != nil {
 		return "", errors.Wrap(err, "failed to unmarshal node JSON to map")
 	}
 
@@ -135,7 +147,7 @@ func EncodeKeysetCursor(node any, keys []string) (string, error) {
 
 func DecodeKeysetCursor(cursor string, keys []string) (map[string]any, error) {
 	var m map[string]any
-	if err := JSONUnmarshal([]byte(cursor), &m); err != nil {
+	if err := jsoniterForCursor.Unmarshal([]byte(cursor), &m); err != nil {
 		return nil, errors.Wrap(err, "failed to parse cursor JSON")
 	}
 
@@ -146,6 +158,21 @@ func DecodeKeysetCursor(cursor string, keys []string) (map[string]any, error) {
 	for _, k := range keys {
 		if _, ok := m[k]; !ok {
 			return nil, errors.Errorf("required key %q not found in cursor", k)
+		}
+	}
+	for k, v := range m {
+		n, ok := v.(json.Number)
+		if !ok {
+			continue
+		}
+		if i, err := n.Int64(); err == nil {
+			m[k] = i
+		} else if u, err := strconv.ParseUint(n.String(), 10, 64); err == nil {
+			m[k] = u
+		} else if f, err := n.Float64(); err == nil {
+			m[k] = f
+		} else {
+			return nil, errors.Wrapf(err, "invalid number for key %q in cursor", k)
 		}
 	}
 	return m, nil
