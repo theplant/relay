@@ -43,10 +43,12 @@ type FzItem struct {
 
 type FzOrgFilter struct {
 	Not  *FzOrgFilter
+	Or   []*FzOrgFilter
 	Name *filter.String
 }
 
 type FzProfileFilter struct {
+	Not *FzProfileFilter
 	Or  []*FzProfileFilter
 	Bio *filter.String
 }
@@ -137,6 +139,10 @@ func evalStr(f *filter.String, v *string) tv {
 	}
 	cmp(f.Eq, func(a, b string) bool { return a == b })
 	cmp(f.Neq, func(a, b string) bool { return a != b })
+	cmp(f.Lt, func(a, b string) bool { return a < b })
+	cmp(f.Lte, func(a, b string) bool { return a <= b })
+	cmp(f.Gt, func(a, b string) bool { return a > b })
+	cmp(f.Gte, func(a, b string) bool { return a >= b })
 	cmp(f.Contains, strings.Contains)
 	cmp(f.StartsWith, strings.HasPrefix)
 	cmp(f.EndsWith, strings.HasSuffix)
@@ -171,6 +177,9 @@ func evalProfile(f *FzProfileFilter, p *FzProfile) tv {
 		}
 		r = tvAnd(r, o)
 	}
+	if f.Not != nil {
+		r = tvAnd(r, tvNot(evalProfile(f.Not, p)))
+	}
 	return r
 }
 
@@ -181,6 +190,13 @@ func evalOrg(f *FzOrgFilter, o *FzOrg) tv {
 	}
 	if f.Not != nil {
 		r = tvAnd(r, tvNot(evalOrg(f.Not, o)))
+	}
+	if len(f.Or) > 0 {
+		x := tF
+		for _, s := range f.Or {
+			x = tvOr(x, evalOrg(s, o))
+		}
+		r = tvAnd(r, x)
 	}
 	return r
 }
@@ -240,7 +256,13 @@ func genStr(rnd *rand.Rand) *filter.String {
 	s := func() *string { return lo.ToPtr(fzStrs[rnd.Intn(len(fzStrs))]) }
 	n := 1 + rnd.Intn(2)
 	for i := 0; i < n; i++ {
-		switch rnd.Intn(8) {
+		switch rnd.Intn(12) {
+		case 8, 9, 10, 11:
+			// Ordering mixed case depends on the database collation; the folded
+			// values are all lowercase ASCII, which every collation orders like Go.
+			f.Fold = true
+			p := []**string{&f.Lt, &f.Lte, &f.Gt, &f.Gte}[rnd.Intn(4)]
+			*p = s()
 		case 0:
 			f.Eq = s()
 		case 1:
@@ -302,16 +324,22 @@ func genItem(rnd *rand.Rand, depth int) *FzItemFilter {
 		}
 		if rnd.Intn(5) == 0 {
 			f.Org = &FzOrgFilter{}
-			if rnd.Intn(2) == 0 {
+			switch rnd.Intn(3) {
+			case 0:
 				f.Org.Name = genStr(rnd)
-			} else {
+			case 1:
 				f.Org.Not = &FzOrgFilter{Name: genStr(rnd)}
+			default:
+				f.Org.Or = []*FzOrgFilter{{Name: genStr(rnd)}, {Not: &FzOrgFilter{Name: genStr(rnd)}}}
 			}
 		}
 		if rnd.Intn(5) == 0 {
-			if rnd.Intn(2) == 0 {
+			switch rnd.Intn(3) {
+			case 0:
 				f.Profile = &FzProfileFilter{Bio: genStr(rnd)}
-			} else {
+			case 1:
+				f.Profile = &FzProfileFilter{Not: &FzProfileFilter{Bio: genStr(rnd)}}
+			default:
 				f.Profile = &FzProfileFilter{Or: []*FzProfileFilter{{Bio: genStr(rnd)}, {Bio: genStr(rnd)}}}
 			}
 		}
@@ -391,7 +419,7 @@ func TestFilterMatchesReferenceEvaluator(t *testing.T) {
 	}
 
 	rnd := rand.New(rand.NewSource(42))
-	for i := 0; i < 1500; i++ {
+	for i := 0; i < 3000; i++ {
 		f := genItem(rnd, 3)
 		m, err := filter.ToMap(f, filter.WithComplexityLimits(nil))
 		require.NoError(t, err)
