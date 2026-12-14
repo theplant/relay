@@ -54,3 +54,17 @@ func TestOffsetAfterMaxIntDoesNotWrap(t *testing.T) {
 	assert.Empty(t, conn.Nodes)
 	assert.False(t, conn.PageInfo.HasNextPage)
 }
+
+// A before cursor past the end (rows were deleted since it was issued) still means
+// "everything before it": last takes the final rows, not an empty page.
+func TestOffsetLastWithBeforePastTheEnd(t *testing.T) {
+	p := relay.New(cursor.NewOffsetAdapter[int](memFinder(10)))
+	conn, err := p.Paginate(context.Background(), &relay.PaginateRequest[int]{
+		Last:   lo.ToPtr(2),
+		Before: lo.ToPtr(cursor.EncodeOffsetCursor(20)),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []int{8, 9}, conn.Nodes)
+	assert.True(t, conn.PageInfo.HasPreviousPage)
+	assert.False(t, conn.PageInfo.HasNextPage)
+}
