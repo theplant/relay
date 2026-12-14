@@ -202,16 +202,19 @@ func Scan(db *gorm.DB, dest any, opts ...ScanOption) (tx *gorm.DB) {
 			_ = sqlRows.Close()
 			_ = tx.AddError(err)
 		} else {
-			if rows.Next() {
-				_ = splitScanRows(tx, rows, dest)
-				if tx.Error == nil && splitDest != nil {
-					*splitDest = rows.SplitResults()
+			func() {
+				// Deferred so a panic while scanning does not leak the connection.
+				defer func() { _ = tx.AddError(rows.Close()) }()
+				if rows.Next() {
+					_ = splitScanRows(tx, rows, dest)
+					if tx.Error == nil && splitDest != nil {
+						*splitDest = rows.SplitResults()
+					}
+				} else {
+					tx.RowsAffected = 0
+					_ = tx.AddError(rows.Err())
 				}
-			} else {
-				tx.RowsAffected = 0
-				_ = tx.AddError(rows.Err())
-			}
-			_ = tx.AddError(rows.Close())
+			}()
 		}
 	}
 
