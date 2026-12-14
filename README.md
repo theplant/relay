@@ -277,6 +277,13 @@ The filter package provides the following types and operators:
 
 Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
 
+### NULL Handling
+
+Keyset pagination can order by a nullable column. NULL rows come where the database puts them (after every value on PostgreSQL, before every value on MySQL and SQLite). Only a field whose Go type can hold NULL (a pointer, `sql.NullString` and the like) and that is not tagged `not null` gets the extra `OR column IS NULL` in its cursor condition; a plain `string` or `time.Time` field keeps a bare comparison.
+
+> [!WARNING]
+> **Ordering by a column that holds NULL through a plain `string`, `int` or `time.Time` field loses those rows without an error.** GORM reads the NULL as `""` (or `0`, or the zero time), the cursor carries that value, and the next page asks for `name > ''`, which no NULL row satisfies. relay cannot tell a NULL from the zero value at that point. If a column you let callers order by can be NULL, give its field a pointer or `sql.Null*` type, or make the column `NOT NULL`.
+
 ### Logical Combinations
 
 Filters support `And`, `Or`, and `Not` logical operators:
