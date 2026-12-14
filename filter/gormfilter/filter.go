@@ -212,7 +212,7 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 	var filterMap map[string]any
 	switch f := filter.(type) {
 	case filterpkg.Map:
-		filterMap = f
+		filterMap = normalizeFilterMap(map[string]any(f)).(map[string]any)
 	case map[string]any:
 		if f == nil {
 			return db, nil // names no column
