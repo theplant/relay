@@ -252,7 +252,7 @@ The filter package provides the following types and operators:
 - `Eq`, `Neq`: Equal / Not equal
 - `Lt`, `Lte`, `Gt`, `Gte`: Less than, Less than or equal, Greater than, Greater than or equal
 - `In`, `NotIn`: In / Not in array
-- `Contains`, `StartsWith`, `EndsWith`: String pattern matching
+- `Contains`, `StartsWith`, `EndsWith`: Literal substring / prefix / suffix match (`%` and `_` in the value are not wildcards)
 - `Fold`: Case-insensitive comparison (works with all string operators)
 - `IsNull`: Null check
 
@@ -325,6 +325,10 @@ Keyset pagination can order by a nullable column. NULL rows come where the datab
 
 > [!WARNING]
 > **Ordering by a column that holds NULL through a plain `string`, `int` or `time.Time` field loses those rows without an error.** GORM reads the NULL as `""` (or `0`, or the zero time), the cursor carries that value, and the next page asks for `name > ''`, which no NULL row satisfies. relay cannot tell a NULL from the zero value at that point. If a column you let callers order by can be NULL, give its field a pointer or `sql.Null*` type, or make the column `NOT NULL`.
+
+### Database Support
+
+relay is tested against PostgreSQL. `Contains`, `StartsWith` and `EndsWith` behave the same on PostgreSQL, MySQL and SQLite: they match literally, and are case-sensitive unless `Fold` is set. On SQLite they use `GLOB` and on MySQL a binary comparison, because both databases' `LIKE` ignores case by default.
 
 ### Logical Combinations
 

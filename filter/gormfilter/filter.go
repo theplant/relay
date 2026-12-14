@@ -41,6 +41,16 @@ type options struct {
 
 type Option func(*options)
 
+// WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
+// This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
+// likeEscaper makes % and _ in the input match literally. The escape character is
+// named in the SQL (ESCAPE '!') because databases disagree on a default: SQLite has
+// none, and MySQL reads a backslash in a string literal as its own escape.
+var likeEscaper = strings.NewReplacer(`!`, `!!`, `%`, `!%`, `_`, `!_`)
+
+// globEscaper makes GLOB's wildcards match literally by putting each in brackets.
+var globEscaper = strings.NewReplacer(`*`, `[*]`, `?`, `[?]`, `[`, `[[]`)
+
 // WithComplexityLimits replaces the filter.DefaultLimits a typed filter is checked
 // against when it is passed to Scope; nil turns the check off. Use nil only for a
 // filter the server built itself, such as an In over a long list of its own IDs.
@@ -51,8 +61,6 @@ func WithComplexityLimits(limits *filterpkg.ComplexityLimits) Option {
 	}
 }
 
-// WithDisableBelongsTo returns an option that disables filtering by belongs_to relationships.
-// This can be useful when you want to prevent complex subqueries or restrict filtering to direct fields only.
 func WithDisableBelongsTo() Option {
 	return func(o *options) {
 		o.disableBelongsTo = true
@@ -228,6 +236,33 @@ func addFilter(db *gorm.DB, filter any, opts *options) (*gorm.DB, error) {
 	return db, nil
 }
 
+// patternMatchExpr builds Contains, StartsWith and EndsWith as a literal match.
+// Without Fold the match is case-sensitive: SQLite's LIKE ignores ASCII case, so it
+// uses GLOB there, and MySQL's default collations ignore case, so the pattern is
+// also compared as binary there. Every other database, PostgreSQL included, uses LIKE.
+func patternMatchExpr(dialect string, column any, op, str string, fold bool) clause.Expression {
+	wrap := func(escaped, any string) string {
+		switch op {
+		case "Contains":
+			return any + escaped + any
+		case "StartsWith":
+			return escaped + any
+		default: // EndsWith
+			return any + escaped
+		}
+	}
+	if !fold && dialect == "sqlite" {
+		return clause.Expr{SQL: "? GLOB ?", Vars: []any{column, wrap(globEscaper.Replace(str), "*")}}
+	}
+	pattern := wrap(likeEscaper.Replace(str), "%")
+	if !fold && dialect == "mysql" {
+		// The plain LIKE lets MySQL use an index range scan for StartsWith; the binary
+		// one alone would scan the whole index.
+		return clause.Expr{SQL: "(? LIKE ? ESCAPE '!' AND ? LIKE CAST(? AS BINARY) ESCAPE '!')", Vars: []any{column, pattern, column, pattern}}
+	}
+	return clause.Expr{SQL: "? LIKE ? ESCAPE '!'", Vars: []any{column, pattern}}
+}
+
 func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *options) (clause.Expression, error) {
 	var exprs []clause.Expression
 
@@ -367,6 +402,11 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 	}
 
 	column := output.Column
+	if name, ok := column.(string); ok {
+		// clause.Eq quotes a string column, but a string in Vars is bound as a value:
+		// make it a column for the operators built with clause.Expr too.
+		column = clause.Column{Name: name}
+	}
 
 	ops := lo.Keys(filter)
 	sort.Strings(ops)
@@ -433,16 +473,8 @@ func buildFilterFieldExpr(stmt *gorm.Statement, fieldName string, filter map[str
 			if fold {
 				str = strings.ToLower(str)
 			}
-			pattern := str
-			switch op {
-			case "Contains":
-				pattern = "%" + str + "%"
-			case "StartsWith":
-				pattern = str + "%"
-			case "EndsWith":
-				pattern = "%" + str
-			}
-			expr = clause.Like{Column: column, Value: pattern}
+			// stmt.Name() is the dialector's name (postgres, mysql, sqlite, ...).
+			expr = patternMatchExpr(stmt.Name(), column, op, str, fold)
 
 		default:
 			return nil, errors.Errorf("unknown operator %s for field %q", op, fieldName)
