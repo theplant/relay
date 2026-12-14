@@ -2,6 +2,8 @@ package cursor_test
 
 import (
 	"context"
+	"math"
+	"strconv"
 
 	"testing"
 
@@ -38,4 +40,17 @@ func TestOffsetFirstWithBeforeStartsAtTheBeginning(t *testing.T) {
 	assert.Equal(t, []int{0, 1}, conn.Nodes)
 	assert.True(t, conn.PageInfo.HasNextPage)
 	assert.False(t, conn.PageInfo.HasPreviousPage)
+}
+
+// An after cursor at the largest offset leaves nothing after it; it must not wrap
+// around to the first page.
+func TestOffsetAfterMaxIntDoesNotWrap(t *testing.T) {
+	p := relay.New(cursor.NewOffsetAdapter[int](memFinder(10)))
+	conn, err := p.Paginate(context.Background(), &relay.PaginateRequest[int]{
+		First: lo.ToPtr(2),
+		After: lo.ToPtr(strconv.Itoa(math.MaxInt)),
+	})
+	require.NoError(t, err)
+	assert.Empty(t, conn.Nodes)
+	assert.False(t, conn.PageInfo.HasNextPage)
 }
