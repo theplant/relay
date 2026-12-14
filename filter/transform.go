@@ -303,6 +303,7 @@ func appendContainer(parent []any, container any) []any {
 
 var knownKeys = map[string]bool{
 	"eq":          true,
+	"neq":         true,
 	"in":          true,
 	"not_in":      true,
 	"contains":    true,
