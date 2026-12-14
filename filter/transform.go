@@ -426,12 +426,16 @@ func SmartPascalCase(s string) string {
 }
 
 // WithSmartPascalCase creates a transform hook that uses SmartPascalCase for all keys
+// the transform it wraps keeps; a key that transform skips stays skipped.
 func WithSmartPascalCase() func(next TransformFunc) TransformFunc {
 	return func(next TransformFunc) TransformFunc {
 		return func(input *TransformInput) (*TransformOutput, error) {
 			output, err := next(input)
 			if err != nil {
 				return nil, err
+			}
+			if output.skip() {
+				return output, nil
 			}
 			output.Key = SmartPascalCase(input.KeyPath.Last())
 			return output, nil
