@@ -161,6 +161,11 @@ func DecodeKeysetCursor(cursor string, keys []string) (map[string]any, error) {
 		}
 	}
 	for k, v := range m {
+		switch v.(type) {
+		case []any, map[string]any:
+			// An order-by field holds a single value; anything else would only fail in the database.
+			return nil, errors.Errorf("invalid cursor: key %q must hold a single value", k)
+		}
 		n, ok := v.(json.Number)
 		if !ok {
 			continue
