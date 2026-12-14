@@ -61,11 +61,6 @@ func NewOffsetAdapter[T any](finder OffsetFinder[T]) relay.ApplyCursorsFunc[T] {
 		limit, skip := req.Limit, 0
 		if after != nil {
 			skip = *after + 1
-		} else if before != nil {
-			skip = *before - limit
-		}
-		if skip < 0 {
-			skip = 0
 		}
 		if before != nil {
 			rangeLen := *before - skip
