@@ -584,10 +584,16 @@ func buildRelationshipFilterExpr(stmt *gorm.Statement, rel *schema.Relationship,
 		subQuery = subQuery.Where(clause.Neq{Column: subQueryColumn, Value: nil})
 	}
 
-	dryRunStmt := subQuery.
+	dryRun := subQuery.
 		Clauses(clause.Select{Columns: []clause.Column{subQueryColumn}}).
 		Session(&gorm.Session{DryRun: true}).
-		Find(nil).Statement
+		Find(nil)
+	// A callback (a plugin's check, say) may refuse the subquery; running the outer
+	// query without what it asked for would be wrong.
+	if err := dryRun.Error; err != nil {
+		return nil, errors.Wrapf(err, "build %s relationship %q subquery", rel.Type, rel.Name)
+	}
+	dryRunStmt := dryRun.Statement
 
 	return &RelationshipInExpr{
 		Expr: clause.Expr{
