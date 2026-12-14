@@ -135,6 +135,14 @@ func WithFieldColumnHook(hooks ...func(next FieldColumnFunc) FieldColumnFunc) Op
 //	    },
 //	})).Find(&users)
 //
+// WARNING: Scope only narrows a query by what the filter says, and a nil In or Or
+// says nothing. Alone in its field filter it is refused; next to another operator it
+// is dropped and every row the other conditions allow is returned.
+// Do not express "the rows this caller may see" as an In. Put it in a Where on db
+// before Scope, where GORM writes a nil or an empty list as IN (NULL):
+//
+//	db.Where("id IN ?", allowedIDs).Scopes(gormfilter.Scope(clientFilter)).Find(&users)
+//
 // Options:
 //   - WithDisableBelongsTo: Disables filtering by belongs_to relationships
 //   - WithDisableHasOne: Disables filtering by has_one relationships
@@ -229,9 +237,15 @@ func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *optio
 				if err != nil {
 					return nil, err
 				}
-				if expr != nil {
-					subExprs = append(subExprs, expr)
+				// An item with no condition is true; skipping it would narrow an Or,
+				// and under a Not that widens the result.
+				if expr == nil {
+					return nil, errors.Errorf("%s has an item with no condition", strings.ToUpper(key))
 				}
+				subExprs = append(subExprs, expr)
+			}
+			if key == "Or" && len(subExprs) == 0 {
+				return nil, errors.New("empty OR matches nothing; leave it out to not filter")
 			}
 			if len(subExprs) > 0 {
 				switch {
@@ -255,9 +269,10 @@ func buildFilterExpr(stmt *gorm.Statement, filterMap map[string]any, opts *optio
 			if err != nil {
 				return nil, err
 			}
-			if expr != nil {
-				exprs = append(exprs, ClauseNot(expr))
+			if expr == nil {
+				return nil, errors.New("NOT has no condition")
 			}
+			exprs = append(exprs, ClauseNot(expr))
 
 		default:
 			filterData, ok := value.(map[string]any)

@@ -277,6 +277,44 @@ The filter package provides the following types and operators:
 
 Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
 
+An empty `In` or `Or` is an error, and so is a field filter left with no operator; a nil list next to another operator is silently dropped. See [A nil `In` or `Or` is not "none of these"](#a-nil-in-or-or-is-not-none-of-these) before you build a filter in server code.
+
+### A nil `In` or `Or` is not "none of these"
+
+> [!WARNING]
+> **Never use the filter to restrict what a caller may see.** relay refuses every empty list it can recognise, but a nil `In` is the same Go value as an `In` nobody wrote, and one case below still slips through and returns every row.
+
+A filter is a struct in which every operator is a field, so "I want an `In` here" can only be said with a non-nil `In`. This is what relay does with a list:
+
+| What you pass                                                | What relay does                |
+| ------------------------------------------------------------ | ------------------------------ |
+| `In` / `Or` with values                                      | filters by them                |
+| `In` / `Or` empty but not nil (`[]T{}`)                      | **error**                      |
+| nil `In` as the only operator: `ID: &filter.ID{In: nil}`     | **error**: the field filter has no operators |
+| the same over the wire: `id: { in: [] }` arrives as `id: {}` | **error**, for the same reason |
+| nil `In` next to another operator: `{In: nil, Gt: 5}`        | ⚠️ `In` is dropped, `Gt` still applies |
+| the field filter itself left nil                             | no filtering on that field     |
+| an empty item in `And` / `Or`: `Or: [{}, {...}]`             | **error**: an empty item is true for every row, and dropping it would widen a `Not` around it |
+| anything left empty once unset parts are removed: `{NotIn: []}`, `Not: {And: []}` | **error**, for the same reason |
+
+The wire case matters because Protobuf encodes an empty `repeated` field and an unset one identically: a service that sends `In: []string{}` to another service has sent no `In` at all. What does arrive is the message around it, and a field filter with nothing in it is refused rather than dropped.
+
+Two things produce a nil list without anyone meaning to: `var ids []string` with nothing appended, and any empty list that crossed the wire.
+
+A restriction the server must enforce belongs in a `Where` on the `db`, where nothing has to be recognised: GORM writes a nil or an empty list as `IN (NULL)`, which matches no row.
+
+```go
+ids := idsThisCallerMaySee(ctx) // may be nil or empty
+
+// Leaks when ids is nil: In is dropped, and the caller's own condition is all that is left.
+db.Scopes(gormfilter.Scope(&UserFilter{ID: &filter.ID{In: ids, Neq: &self}})).Find(&users)
+
+// Safe: zero rows when ids is nil or empty.
+db.Where("id IN ?", ids).Scopes(gormfilter.Scope(clientFilter)).Find(&users)
+```
+
+When the restriction has to travel in a request to another service and you cannot reach its `db`, send it as the only operator of its field filter, so that an empty list is refused on the other side, or check the list yourself and do not send the request.
+
 ### NULL Handling
 
 Keyset pagination can order by a nullable column. NULL rows come where the database puts them (after every value on PostgreSQL, before every value on MySQL and SQLite). Only a field whose Go type can hold NULL (a pointer, `sql.NullString` and the like) and that is not tagged `not null` gets the extra `OR column IS NULL` in its cursor condition; a plain `string` or `time.Time` field keeps a bare comparison.
@@ -460,6 +498,9 @@ For detailed performance analysis comparing `IN` subqueries with `JOIN` approach
 ## gRPC Integration
 
 `relay` provides seamless integration with gRPC/Protocol Buffers, including utilities for parsing proto enums, order fields, filters, and pagination requests.
+
+> [!WARNING]
+> An empty `In` or `Or` does not survive the wire: the receiver sees the list as unset. It is refused only when that leaves its field filter with no operator at all. See [A nil `In` or `Or` is not "none of these"](#a-nil-in-or-or-is-not-none-of-these).
 
 ### Protocol Buffers Definition
 

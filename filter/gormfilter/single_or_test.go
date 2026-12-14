@@ -59,11 +59,6 @@ func TestSingleElementOrKeepsSiblingConditions(t *testing.T) {
 			wantIDs: []string{},
 		},
 		{
-			name:    "Or whose other elements are empty",
-			filter:  &UserFilter{CompanyID: mine, Or: []*UserFilter{{}, otherCompany}},
-			wantIDs: []string{},
-		},
-		{
 			name: "single Or inside a relationship filter",
 			filter: &UserFilter{Company: &CompanyFilter{
 				ID: mine,
@@ -90,4 +85,8 @@ func TestSingleElementOrKeepsSiblingConditions(t *testing.T) {
 			require.Equal(t, tt.wantIDs, lo.Map(users, func(u *User, _ int) string { return u.ID }))
 		})
 	}
+
+	// An empty item is true for every row, so dropping it is not an option; it is refused.
+	err := db.Scopes(gormfilter.Scope(&UserFilter{CompanyID: mine, Or: []*UserFilter{{}, otherCompany}})).Find(&[]*User{}).Error
+	require.ErrorContains(t, err, "has an empty item")
 }
