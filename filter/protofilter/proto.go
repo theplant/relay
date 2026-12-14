@@ -1,6 +1,7 @@
 package protofilter
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"reflect"
 	"strings"
@@ -325,6 +326,7 @@ type typeInfo struct {
 	isSlice    bool
 	elemType   reflect.Type
 	elemIsEnum bool
+	isBytes    bool
 }
 
 func getTypeInfoCache() *lru.Cache[typeCacheKey, *typeInfo] {
@@ -338,10 +340,9 @@ func getTypeInfoCache() *lru.Cache[typeCacheKey, *typeInfo] {
 	return typeInfoCache
 }
 
-// fieldGoType finds the field a key path names through the message descriptor, which
-// also sees oneof members (a Go struct holds those behind an interface). It returns
-// the Go type of an enum field, or of a list of enums, and nil otherwise.
-func fieldGoType(md protoreflect.MessageDescriptor, segments filter.KeyPath) reflect.Type {
+// findField finds the field a key path names through the message descriptor, which
+// also sees oneof members (a Go struct holds those behind an interface).
+func findField(md protoreflect.MessageDescriptor, segments filter.KeyPath) protoreflect.FieldDescriptor {
 	var fd protoreflect.FieldDescriptor
 	for _, seg := range segments {
 		if strings.HasPrefix(seg, "[") {
@@ -365,6 +366,12 @@ func fieldGoType(md protoreflect.MessageDescriptor, segments filter.KeyPath) ref
 			return nil
 		}
 	}
+	return fd
+}
+
+// fieldGoType returns the Go type of an enum field, or of a list of enums, and nil
+// otherwise.
+func fieldGoType(fd protoreflect.FieldDescriptor) reflect.Type {
 	if fd == nil || fd.Enum() == nil {
 		return nil
 	}
@@ -394,8 +401,11 @@ func getTypeInfo(model proto.Message, keyPath string, segments filter.KeyPath) *
 		return cached
 	}
 
-	info := &typeInfo{}
-	info.fieldType = fieldGoType(model.ProtoReflect().Descriptor(), segments)
+	fd := findField(model.ProtoReflect().Descriptor(), segments)
+	info := &typeInfo{
+		fieldType: fieldGoType(fd),
+		isBytes:   fd != nil && fd.Kind() == protoreflect.BytesKind,
+	}
 
 	if info.fieldType != nil {
 		info.isSlice = info.fieldType.Kind() == reflect.Slice
@@ -423,6 +433,14 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 
 		keyPath := input.KeyPath.String()
 		info := getTypeInfo(model, keyPath, input.KeyPath)
+		if info != nil && info.isBytes {
+			// protojson writes bytes as base64 text; the column holds the bytes.
+			converted, err := decodeBytes(outputValue)
+			if err != nil {
+				return nil, errors.Wrapf(err, "field %s", keyPath)
+			}
+			return &filter.TransformOutput{Key: outputKey, Value: converted}, nil
+		}
 		if info == nil || info.fieldType == nil {
 			return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
 		}
@@ -455,6 +473,27 @@ func buildDefaultTransform(model proto.Message) filter.TransformFunc {
 		}
 
 		return &filter.TransformOutput{Key: outputKey, Value: outputValue}, nil
+	}
+}
+
+// decodeBytes turns the base64 text protojson writes for a bytes field, or a list of
+// them, back into bytes.
+func decodeBytes(v any) (any, error) {
+	switch v := v.(type) {
+	case string:
+		return base64.StdEncoding.DecodeString(v)
+	case []any:
+		out := make([]any, 0, len(v))
+		for i, item := range v {
+			b, err := decodeBytes(item)
+			if err != nil {
+				return nil, errors.Wrapf(err, "index %d", i)
+			}
+			out = append(out, b)
+		}
+		return out, nil
+	default:
+		return nil, errors.Errorf("expected base64 bytes, got %T", v)
 	}
 }
 
