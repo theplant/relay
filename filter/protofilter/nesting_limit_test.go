@@ -42,4 +42,29 @@ func TestToMapRefusesDeepMessageFirst(t *testing.T) {
 	runtime.ReadMemStats(&after)
 	require.ErrorContains(t, err, "nested more than 32 levels deep")
 	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20))
+
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	_, err = protofilter.ToMap(f, protofilter.WithComplexityLimits(nil))
+	runtime.ReadMemStats(&after)
+	require.ErrorContains(t, err, "nested more than 1000 levels deep")
+	assert.Less(t, after.TotalAlloc-before.TotalAlloc, uint64(1<<20), "without limits too, the cap is checked before the other walks")
+}
+
+// Without a MaxNesting, or with none of the limits, the depth is still capped at
+// filter.HardMaxNesting before any other walk over the message.
+func TestToMapCapsNestingAt1000WhateverTheLimits(t *testing.T) {
+	for name, limits := range map[string]*filter.ComplexityLimits{
+		"no limits":       nil,
+		"MaxNesting 0":    {},
+		"MaxNesting 5000": {MaxNesting: 5000},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := protofilter.ToMap(notChain(t, 998), protofilter.WithComplexityLimits(limits)) // 1000 levels
+			require.NoError(t, err)
+
+			_, err = protofilter.ToMap(notChain(t, 999), protofilter.WithComplexityLimits(limits)) // 1001 levels
+			require.ErrorContains(t, err, "filter is nested more than 1000 levels deep")
+		})
+	}
 }

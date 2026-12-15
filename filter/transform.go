@@ -124,9 +124,6 @@ func (o *TransformOutput) skip() bool {
 // TransformFunc is a function that transforms keys and values.
 type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
-// transformMaxNesting bounds any map given to Transform; see Transform.
-const transformMaxNesting = 1000
-
 // Transform applies transformations to a filter map.
 //
 // A copy of the input is pruned like ToMap's (the input itself is only read) and refused where pruning would widen
@@ -135,14 +132,14 @@ const transformMaxNesting = 1000
 // sibling key) is dropped, but an And/Or item, a Not or the whole filter left with
 // no condition is refused, since dropping it would widen the result.
 //
-// A map nested more than 1000 levels deep is refused before anything else: each hook
+// A map nested more than HardMaxNesting levels deep is refused before anything else: each hook
 // call gets the key path so far, so the work grows with the square of the depth. ToMap
 // and protofilter.ToMap bound the depth much lower through ComplexityLimits.MaxNesting.
 func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
 	}
-	if err := checkNesting(sourceMap, transformMaxNesting); err != nil {
+	if err := checkNesting(sourceMap, HardMaxNesting); err != nil {
 		return nil, err
 	}
 	sourceMap = cloneFilter(sourceMap).(map[string]any)

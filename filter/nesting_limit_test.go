@@ -36,9 +36,25 @@ func TestPresetLimitsCapNestingAt32(t *testing.T) {
 	}
 }
 
-func TestMaxNestingZeroMeansNoLimit(t *testing.T) {
-	err := filter.CheckComplexity(notChain(t, 40), &filter.ComplexityLimits{MaxLogicalOperators: 100})
-	require.NoError(t, err)
+// Without a MaxNesting, or with none of the limits, the depth is still capped at
+// filter.HardMaxNesting: the walks before the other limits would otherwise run on any
+// depth a caller builds.
+func TestNestingIsCappedAt1000WhateverTheLimits(t *testing.T) {
+	for name, opts := range map[string][]filter.ToMapOption{
+		"no limits":       {filter.WithComplexityLimits(nil)},
+		"MaxNesting 0":    {filter.WithComplexityLimits(&filter.ComplexityLimits{})},
+		"MaxNesting 5000": {filter.WithComplexityLimits(&filter.ComplexityLimits{MaxNesting: 5000})},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := filter.ToMap(notChain(t, 998), opts...) // 1000 levels
+			require.NoError(t, err)
+
+			_, err = filter.ToMap(notChain(t, 999), opts...) // 1001 levels
+			require.ErrorContains(t, err, "filter is nested more than 1000 levels deep")
+		})
+	}
+	require.NoError(t, filter.CheckComplexity(notChain(t, 998), &filter.ComplexityLimits{}))
+	require.ErrorContains(t, filter.CheckComplexity(notChain(t, 999), &filter.ComplexityLimits{}), "nested more than 1000 levels deep")
 }
 
 func TestCheckComplexityRefusesNestingBeyondMaxNesting(t *testing.T) {

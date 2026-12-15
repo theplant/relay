@@ -18,6 +18,8 @@ type ComplexityLimits struct {
 	// MaxNesting is the deepest nesting of objects, the filter itself being 1 and
 	// operand values counted too. It is checked before anything else walks the filter,
 	// so a client cannot make the other checks do work that grows with the depth.
+	// Unlike the other fields, 0 does not mean no limit: 0, or a value above
+	// HardMaxNesting, means HardMaxNesting.
 	MaxNesting int
 }
 
@@ -200,13 +202,24 @@ func handleLogicalComplexity(key, lowerKey string, value any, depth int, logical
 	return nil
 }
 
-// checkNesting refuses a filter nested deeper than limit objects, the root being 1; 0
-// means no limit. It walks with an explicit stack, so any depth costs one linear pass
+// HardMaxNesting caps the nesting of any filter, whatever the limits say (none, or a
+// MaxNesting of 0 or above it): the walks over a filter are recursive, and some cost
+// more per level the deeper they are. No filter written for a real query comes close.
+const HardMaxNesting = 1000
+
+// EffectiveMaxNesting is the nesting bound a MaxNesting of limit stands for.
+func EffectiveMaxNesting(limit int) int {
+	if limit <= 0 || limit > HardMaxNesting {
+		return HardMaxNesting
+	}
+	return limit
+}
+
+// checkNesting refuses a filter nested deeper than EffectiveMaxNesting(limit) objects,
+// the root being 1. It walks with an explicit stack, so any depth costs one linear pass
 // and no call stack.
 func checkNesting(root map[string]any, limit int) error {
-	if limit <= 0 {
-		return nil
-	}
+	limit = EffectiveMaxNesting(limit)
 	type level struct {
 		v     any
 		depth int

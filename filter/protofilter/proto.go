@@ -68,10 +68,12 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 		opt(options)
 	}
 
+	var maxNesting int
 	if options.complexityLimits != nil {
-		if err := checkNesting(protoFilter.ProtoReflect(), options.complexityLimits.MaxNesting); err != nil {
-			return nil, err
-		}
+		maxNesting = options.complexityLimits.MaxNesting
+	}
+	if err := checkNesting(protoFilter.ProtoReflect(), filter.EffectiveMaxNesting(maxNesting)); err != nil {
+		return nil, err
 	}
 	if err := rejectUnknownFields(protoFilter.ProtoReflect(), nil); err != nil {
 		return nil, err
@@ -112,12 +114,9 @@ func ToMap[T proto.Message](protoFilter T, opts ...ToMapOption) (filter.Map, err
 }
 
 // checkNesting refuses a message nested deeper than limit messages, the filter itself
-// being 1, as filter.ComplexityLimits.MaxNesting counts its map; 0 means no limit. It
-// runs before the other walks, with an explicit stack.
+// being 1, as filter.ComplexityLimits.MaxNesting counts its map. It runs before the
+// other walks, with or without limits, with an explicit stack.
 func checkNesting(root protoreflect.Message, limit int) error {
-	if limit <= 0 {
-		return nil
-	}
 	type level struct {
 		m     protoreflect.Message
 		depth int
