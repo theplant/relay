@@ -14,6 +14,13 @@ type ComplexityLimits struct {
 	MaxLogicalOperators int // Maximum number of logical operators (And/Or/Not)
 	MaxLogicalDepth     int // Maximum nesting depth of logical operators
 	MaxOrBranches       int // Maximum branches in a single Or operator
+	MaxListLength       int // Maximum values in a single list operand such as In or NotIn
+	// MaxNesting is the deepest nesting of objects, the filter itself being 1 and
+	// operand values counted too. It is checked before anything else walks the filter,
+	// so a client cannot make the other checks do work that grows with the depth.
+	// Unlike the other fields, 0 does not mean no limit: 0, or a value above
+	// HardMaxNesting, means HardMaxNesting.
+	MaxNesting int
 }
 
 // ComplexityResult contains the calculated complexity metrics of a filter.
@@ -23,6 +30,7 @@ type ComplexityResult struct {
 	LogicalOperators int // Total number of logical operators
 	LogicalDepth     int // Deepest logical operator nesting
 	OrBranches       int // Maximum branches found in any Or operator
+	ListLength       int // Longest list operand found in any field filter
 }
 
 // Predefined complexity limits
@@ -34,6 +42,8 @@ var (
 		MaxLogicalOperators: 5,
 		MaxLogicalDepth:     2,
 		MaxOrBranches:       3,
+		MaxListLength:       100,
+		MaxNesting:          32,
 	}
 
 	// StrictLimits provides tighter limits for security-sensitive contexts.
@@ -43,6 +53,8 @@ var (
 		MaxLogicalOperators: 3,
 		MaxLogicalDepth:     1,
 		MaxOrBranches:       2,
+		MaxListLength:       20,
+		MaxNesting:          32,
 	}
 
 	// RelaxedLimits provides looser limits for trusted/internal use.
@@ -52,6 +64,8 @@ var (
 		MaxLogicalOperators: 10,
 		MaxLogicalDepth:     3,
 		MaxOrBranches:       5,
+		MaxListLength:       1000,
+		MaxNesting:          32,
 	}
 )
 
@@ -61,6 +75,9 @@ var (
 func CheckComplexity(filterMap map[string]any, limits *ComplexityLimits) error {
 	if limits == nil {
 		return nil
+	}
+	if err := checkNesting(filterMap, limits.MaxNesting); err != nil {
+		return err
 	}
 
 	result, err := CalculateComplexity(filterMap)
@@ -82,6 +99,9 @@ func CheckComplexity(filterMap map[string]any, limits *ComplexityLimits) error {
 	}
 	if limits.MaxOrBranches > 0 && result.OrBranches > limits.MaxOrBranches {
 		return errors.Errorf("filter Or branches %d exceeds limit %d", result.OrBranches, limits.MaxOrBranches)
+	}
+	if limits.MaxListLength > 0 && result.ListLength > limits.MaxListLength {
+		return errors.Errorf("filter list length %d exceeds limit %d", result.ListLength, limits.MaxListLength)
 	}
 
 	return nil
@@ -131,6 +151,11 @@ func calculateComplexityRecursive(m map[string]any, depth int, logicalDepth int,
 			} else {
 				// Field filter - count it
 				result.TotalFields++
+				for _, operand := range valueMap {
+					if list, ok := operand.([]any); ok && len(list) > result.ListLength {
+						result.ListLength = len(list)
+					}
+				}
 			}
 		}
 	}
@@ -174,5 +199,55 @@ func handleLogicalComplexity(key, lowerKey string, value any, depth int, logical
 		}
 	}
 
+	return nil
+}
+
+// HardMaxNesting caps the nesting of any filter, whatever the limits say (none, or a
+// MaxNesting of 0 or above it): the walks over a filter are recursive, and some cost
+// more per level the deeper they are. No filter written for a real query comes close.
+const HardMaxNesting = 1000
+
+// EffectiveMaxNesting is the nesting bound a MaxNesting of limit stands for.
+func EffectiveMaxNesting(limit int) int {
+	if limit <= 0 || limit > HardMaxNesting {
+		return HardMaxNesting
+	}
+	return limit
+}
+
+// checkNesting refuses a filter nested deeper than EffectiveMaxNesting(limit) objects,
+// the root being 1. It walks with an explicit stack, so any depth costs one linear pass
+// and no call stack.
+func checkNesting(root map[string]any, limit int) error {
+	limit = EffectiveMaxNesting(limit)
+	type level struct {
+		v     any
+		depth int
+	}
+	stack := []level{{root, 1}}
+	for len(stack) > 0 {
+		top := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		var m map[string]any
+		switch v := top.v.(type) {
+		case Map:
+			m = v
+		case map[string]any:
+			m = v
+		case []any:
+			for _, item := range v {
+				stack = append(stack, level{item, top.depth})
+			}
+			continue
+		default:
+			continue
+		}
+		if top.depth > limit {
+			return errors.Errorf("filter is nested more than %d levels deep", limit)
+		}
+		for _, child := range m {
+			stack = append(stack, level{child, top.depth + 1})
+		}
+	}
 	return nil
 }

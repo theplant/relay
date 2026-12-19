@@ -14,7 +14,11 @@ import (
 )
 
 // ParsePagination parses a proto pagination to a paginate request.
+// A nil pagination (the field omitted from the request) means no pagination arguments.
 func ParsePagination[T any](p *relayv1.Pagination, orderBy ...relay.Order) *relay.PaginateRequest[T] {
+	if p == nil {
+		p = &relayv1.Pagination{}
+	}
 	return &relay.PaginateRequest[T]{
 		OrderBy: orderBy,
 		After:   p.After,
@@ -30,18 +34,41 @@ type Order[T protoreflect.Enum] interface {
 	GetDirection() relayv1.OrderDirection
 }
 
+// OrderByOption customizes ParseOrderBy.
+type OrderByOption func(*orderByOptions)
+
+type orderByOptions struct {
+	fieldName func(enumValue string) string
+}
+
+// WithOrderFieldName sets how an order enum value (e.g. "CATEGORY_ID") becomes the
+// model's field name. The default matches proto-generated Go code ("CategoryId");
+// a model that follows Go naming ("CategoryID") passes filter.SmartPascalCase, as
+// its filters use filter.WithSmartPascalCase.
+func WithOrderFieldName(fieldName func(enumValue string) string) OrderByOption {
+	return func(o *orderByOptions) {
+		o.fieldName = fieldName
+	}
+}
+
 // ParseOrderBy parses proto order messages to OrderBy.
-func ParseOrderBy[T protoreflect.Enum, O Order[T]](orderBy []O, defaultOrderBy []relay.Order) ([]relay.Order, error) {
+func ParseOrderBy[T protoreflect.Enum, O Order[T]](orderBy []O, defaultOrderBy []relay.Order, opts ...OrderByOption) ([]relay.Order, error) {
 	if len(orderBy) == 0 {
 		return defaultOrderBy, nil
 	}
 
+	options := &orderByOptions{fieldName: lo.PascalCase}
+	for _, opt := range opts {
+		opt(options)
+	}
+
 	result := make([]relay.Order, 0, len(orderBy))
 	for _, o := range orderBy {
-		field, err := ParseOrderField(o.GetField())
+		enumStr, err := ParseEnum(o.GetField())
 		if err != nil {
-			return nil, err
+			return nil, errors.Wrap(err, "invalid order field")
 		}
+		field := options.fieldName(enumStr)
 
 		var direction relay.OrderDirection
 		switch o.GetDirection() {
@@ -86,18 +113,17 @@ func ParseEnum(v protoreflect.Enum) (string, error) {
 	descriptor := v.Descriptor()
 	prefix := toScreamingSnakeCase(string(descriptor.Name())) + "_"
 
-	// Use String() method to get full enum name
-	// e.g., "PRODUCT_STATUS_DRAFT"
-	stringer, ok := v.(interface{ String() string })
-	if !ok {
-		return "", errors.New("enum does not implement String() method")
+	// Read the name from the descriptor, which a dynamicpb enum has too; it has no
+	// String method.
+	value := descriptor.Values().ByNumber(v.Number())
+	if value == nil {
+		return "", errors.Errorf("invalid enum value %d", v.Number())
 	}
-	fullName := stringer.String()
+	fullName := string(value.Name())
 
 	// Remove prefix to get the actual value
 	// e.g., "PRODUCT_STATUS_DRAFT" -> "DRAFT"
 	if !strings.HasPrefix(fullName, prefix) {
-		// Invalid enum values will return numeric strings like "99999"
 		return "", errors.Errorf("invalid enum value %s (expected prefix %s)", fullName, prefix)
 	}
 

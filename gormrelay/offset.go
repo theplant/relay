@@ -33,6 +33,10 @@ func (a *OffsetFinder[T]) Find(ctx context.Context, orderBy []relay.Order, skip,
 	}
 
 	db := a.db.WithContext(ctx)
+	db, err := refuseOffset(db, skip)
+	if err != nil {
+		return nil, err
+	}
 
 	basedOnModel, err := shouldBasedOnModel[T](db)
 	if err != nil {
@@ -127,7 +131,11 @@ func (a *OffsetFinder[T]) Find(ctx context.Context, orderBy []relay.Order, skip,
 
 		nodes = make([]T, nodesVal.Len())
 		for i := 0; i < nodesVal.Len(); i++ {
-			nodes[i] = nodesVal.Index(i).Interface().(T)
+			node, ok := nodesVal.Index(i).Interface().(T)
+			if !ok {
+				return nil, errors.Errorf("db.Model type %s does not match the paginated type %T", nodesVal.Type().Elem(), node)
+			}
+			nodes[i] = node
 		}
 	} else {
 		if err := db.Find(&nodes).Error; err != nil {
@@ -142,6 +150,10 @@ func (a *OffsetFinder[T]) Find(ctx context.Context, orderBy []relay.Order, skip,
 
 func (a *OffsetFinder[T]) Count(ctx context.Context) (int, error) {
 	db := a.db.WithContext(ctx)
+	db, err := refuseOffset(db, 0)
+	if err != nil {
+		return 0, err
+	}
 
 	basedOnModel, err := shouldBasedOnModel[T](db)
 	if err != nil {

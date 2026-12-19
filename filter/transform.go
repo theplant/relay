@@ -125,16 +125,38 @@ func (o *TransformOutput) skip() bool {
 type TransformFunc func(input *TransformInput) (*TransformOutput, error)
 
 // Transform applies transformations to a filter map.
-func Transform(sourceMap map[string]any, transform TransformFunc) (map[string]any, error) {
+//
+// A copy of the input is pruned like ToMap's (the input itself is only read) and refused where pruning would widen
+// the query (see ToMap). The output is checked again, because a hook can rename or
+// skip keys: a field filter a hook left empty (say, its condition was moved to a
+// sibling key) is dropped, but an And/Or item, a Not or the whole filter left with
+// no condition is refused, since dropping it would widen the result.
+//
+// A map nested more than HardMaxNesting levels deep is refused before anything else: each hook
+// call gets the key path so far, so the work grows with the square of the depth. ToMap
+// and protofilter.ToMap bound the depth much lower through ComplexityLimits.MaxNesting.
+func Transform(sourceMap map[string]any, transform TransformFunc) (Map, error) {
 	if sourceMap == nil {
 		return nil, nil
+	}
+	if err := checkNesting(sourceMap, HardMaxNesting); err != nil {
+		return nil, err
+	}
+	sourceMap = cloneFilter(sourceMap).(map[string]any)
+	if err := pruneFilter(sourceMap, nil, false); err != nil {
+		return nil, err
 	}
 	rootMap := make(map[string]any)
 	if err := transformMap(sourceMap, rootMap, nil, nil, transform); err != nil {
 		return nil, err
 	}
-	Prune(rootMap)
-	return rootMap, nil
+	if err := pruneFilter(rootMap, nil, true); err != nil {
+		return nil, err
+	}
+	if len(rootMap) == 0 && len(sourceMap) > 0 {
+		return nil, errors.New("filter has no condition left after transform, which is true for every row")
+	}
+	return Map(rootMap), nil
 }
 
 func transformMap(
@@ -193,7 +215,9 @@ func transformMap(
 			if err := transformMap(valueMap, nestedResult, currentPath, currentContainers, transform); err != nil {
 				return errors.Wrapf(err, "field %s", key)
 			}
-			targetMap[output.Key] = nestedResult
+			if err := setKey(targetMap, output.Key, nestedResult, currentPath); err != nil {
+				return err
+			}
 		} else {
 			fieldResult := make(map[string]any)
 			for opKey, opValue := range valueMap {
@@ -214,10 +238,14 @@ func transformMap(
 					return errors.Wrapf(err, "transform key %s", strings.Join(opPath, "."))
 				}
 				if !opOutput.skip() {
-					fieldResult[opOutput.Key] = opOutput.Value
+					if err := setKey(fieldResult, opOutput.Key, opOutput.Value, opPath); err != nil {
+						return err
+					}
 				}
 			}
-			targetMap[output.Key] = fieldResult
+			if err := setKey(targetMap, output.Key, fieldResult, currentPath); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -269,7 +297,9 @@ func handleLogical(
 			}
 			transformedList = append(transformedList, result)
 		}
-		targetMap[output.Key] = transformedList
+		if err := setKey(targetMap, output.Key, transformedList, currentPath); err != nil {
+			return err
+		}
 
 	case "not":
 		subMap, ok := value.(map[string]any)
@@ -281,9 +311,21 @@ func handleLogical(
 		if err := transformMap(subMap, result, currentPath, currentContainers, transform); err != nil {
 			return err
 		}
-		targetMap[output.Key] = result
+		if err := setKey(targetMap, output.Key, result, currentPath); err != nil {
+			return err
+		}
 	}
 
+	return nil
+}
+
+// setKey refuses a key that another key of the same map already became (userId and
+// user_id both become UserID): they are two conditions, and keeping one drops the other.
+func setKey(m map[string]any, key string, value any, path []string) error {
+	if _, ok := m[key]; ok {
+		return errors.Errorf("filter %s: more than one key would become %q", strings.Join(path, "."), key)
+	}
+	m[key] = value
 	return nil
 }
 
@@ -297,6 +339,7 @@ func appendContainer(parent []any, container any) []any {
 
 var knownKeys = map[string]bool{
 	"eq":          true,
+	"neq":         true,
 	"in":          true,
 	"not_in":      true,
 	"contains":    true,
@@ -410,6 +453,7 @@ func SmartPascalCase(s string) string {
 }
 
 // WithSmartPascalCase creates a transform hook that uses SmartPascalCase for all keys
+// the transform it wraps keeps; a key that transform skips stays skipped.
 func WithSmartPascalCase() func(next TransformFunc) TransformFunc {
 	return func(next TransformFunc) TransformFunc {
 		return func(input *TransformInput) (*TransformOutput, error) {
@@ -417,8 +461,32 @@ func WithSmartPascalCase() func(next TransformFunc) TransformFunc {
 			if err != nil {
 				return nil, err
 			}
+			if output.skip() {
+				return output, nil
+			}
 			output.Key = SmartPascalCase(input.KeyPath.Last())
 			return output, nil
 		}
+	}
+}
+
+// cloneFilter copies the maps and lists of a filter, so pruning the copy leaves the
+// caller's filter, which may be shared across requests, untouched.
+func cloneFilter(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(val))
+		for k, item := range val {
+			m[k] = cloneFilter(item)
+		}
+		return m
+	case []any:
+		l := make([]any, len(val))
+		for i, item := range val {
+			l[i] = cloneFilter(item)
+		}
+		return l
+	default:
+		return v
 	}
 }

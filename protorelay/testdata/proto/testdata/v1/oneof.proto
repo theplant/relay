@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package testdata.v1;
+
+option go_package = "github.com/theplant/relay/protorelay/testdata/gen/testdata/v1;testdatav1";
+
+// Filters that use oneof, for tests only.
+
+enum OneofStatus {
+  ONEOF_STATUS_UNSPECIFIED = 0;
+  ONEOF_STATUS_A = 1;
+  ONEOF_STATUS_B = 2;
+}
+
+message OneofFilter {
+  message NameFilter {
+    optional string eq = 1;
+    repeated string in = 2;
+  }
+
+  message IDFilter {
+    oneof op {
+      string eq = 1;
+      string neq = 2;
+    }
+  }
+
+  message StatusFilter {
+    oneof op {
+      OneofStatus eq = 1;
+      OneofStatus neq = 2;
+    }
+  }
+
+  repeated OneofFilter and = 1;
+  repeated OneofFilter or = 2;
+  optional OneofFilter not = 3;
+  optional IDFilter id = 4;
+  optional StatusFilter status = 5;
+  oneof field {
+    NameFilter name = 6;
+  }
+}

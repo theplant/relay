@@ -42,7 +42,7 @@ func NewProductService(db *gorm.DB) *ProductService {
 func (s *ProductService) ListProducts(ctx context.Context, req *testdatav1.ListProductsRequest) (*testdatav1.ListProductsResponse, error) {
 	orderBy, err := protorelay.ParseOrderBy(req.OrderBy, []relay.Order{
 		{Field: "CreatedAt", Direction: relay.OrderDirectionDesc},
-	})
+	}, protorelay.WithOrderFieldName(filter.SmartPascalCase))
 	if err != nil {
 		return nil, err
 	}

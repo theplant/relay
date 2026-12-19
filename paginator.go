@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"math"
 
 	"github.com/pkg/errors"
 	"github.com/samber/lo"
@@ -74,6 +75,9 @@ type ApplyCursorsFunc[T any] func(ctx context.Context, req *ApplyCursorsRequest)
 // https://relay.dev/graphql/connections.htm#sec-Pagination-algorithm
 // https://relay.dev/graphql/connections.htm#sec-undefined.PageInfo.Fields
 func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsFunc ApplyCursorsFunc[T]) (*Connection[T], error) {
+	if req == nil {
+		return nil, errors.New("paginate request must not be nil")
+	}
 	if req.First == nil && req.Last == nil {
 		return nil, errors.New("first or last must be set")
 	}
@@ -88,6 +92,12 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	}
 
 	orderBy := req.OrderBy
+	for _, o := range orderBy {
+		// The finders sort descending only for OrderDirectionDesc; an empty direction is ascending.
+		if o.Direction != "" && o.Direction != OrderDirectionAsc && o.Direction != OrderDirectionDesc {
+			return nil, errors.Errorf("invalid order direction %q for field %q", o.Direction, o.Field)
+		}
+	}
 	if len(orderBy) > 0 {
 		dups := lo.FindDuplicatesBy(orderBy, func(item Order) string {
 			return item.Field
@@ -104,11 +114,13 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 		return &Connection[T]{}, nil
 	}
 
-	var limit int
-	if req.First != nil {
-		limit = *req.First + 1
-	} else {
-		limit = *req.Last + 1
+	// One more than asked for, to learn whether there is a next (or previous) page.
+	limit := lo.FromPtr(req.First)
+	if req.Last != nil {
+		limit = *req.Last
+	}
+	if limit < math.MaxInt {
+		limit++
 	}
 
 	rsp, err := applyCursorsFunc(ctx, &ApplyCursorsRequest{
@@ -121,19 +133,11 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	if err != nil {
 		return nil, err
 	}
+	if rsp == nil {
+		return nil, errors.New("ApplyCursorsFunc returned a nil response without an error")
+	}
 
 	lazyEdges := rsp.LazyEdges
-
-	processor := GetNodeProcessor[T](ctx)
-	if processor != nil {
-		for _, lazyEdge := range lazyEdges {
-			node, err := processor(ctx, lazyEdge.Node)
-			if err != nil {
-				return nil, err
-			}
-			lazyEdge.Node = node
-		}
-	}
 
 	var hasPreviousPage, hasNextPage bool
 
@@ -151,6 +155,23 @@ func paginate[T any](ctx context.Context, req *PaginateRequest[T], applyCursorsF
 	}
 	if req.After != nil && rsp.HasAfterOrPrevious {
 		hasPreviousPage = true
+	}
+
+	// Only the edges returned; the look-ahead edge is dropped above.
+	processor := GetNodeProcessor[T](ctx)
+	if processor != nil {
+		// The Skip and the processor are for this paginator only: a paginator the
+		// processor calls with this ctx (loading each node's children, say) would skip
+		// its own TotalCount, and with nodes of the same type run this processor on its
+		// nodes too, and again on theirs.
+		processorCtx := context.WithValue(context.WithValue(ctx, ctxKeySkip{}, Skip{}), ctxKeyNodeProcessor{}, nil)
+		for _, lazyEdge := range lazyEdges {
+			node, err := processor(processorCtx, lazyEdge.Node)
+			if err != nil {
+				return nil, err
+			}
+			lazyEdge.Node = node
+		}
 	}
 
 	conn := &Connection[T]{}
@@ -233,6 +254,17 @@ func New[T any](applyCursorsFunc ApplyCursorsFunc[T], hooks ...func(next Paginat
 		cursorHook := CursorHookFromContext[T](ctx)
 		if cursorHook != nil {
 			applyCursors = cursorHook(applyCursors)
+			// Like the limits mark below, the hook is for this paginator only.
+			ctx = context.WithValue(ctx, ctxCursorHook{}, nil)
+		}
+		if limitsEnsured(ctx) {
+			// The mark is for this paginator only: another paginator called with this
+			// context (from a node processor, say) must apply its own limits.
+			ctx = context.WithValue(ctx, ctxKeyLimitsEnsured{}, false)
+		} else if req != nil {
+			// A paginator without EnsureLimits must not let a client fetch the whole table.
+			// Unlike EnsureLimits, a negative value is left for paginate to reject.
+			capLimits(req, DefaultLimit, DefaultMaxLimit)
 		}
 		return paginate(ctx, req, applyCursors)
 	})

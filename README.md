@@ -5,8 +5,8 @@
 ## Features
 
 - **Supports keyset-based and offset-based pagination**: You can freely choose high-performance keyset pagination based on multiple indexed columns, or use offset pagination.
-- **Optional cursor encryption**: Supports encrypting cursors using `GCM(AES)` or `Base64` to ensure the security of pagination information.
-- **Flexible query strategies**: Optionally skip the `TotalCount` query to improve performance, especially in large datasets.
+- **Optional cursor encoding**: Encrypt cursors with `GCM(AES)`, or only encode them with `Base64` (readable by anyone; see [Cursor Encryption](#cursor-encryption)).
+- **Flexible query strategies**: Optionally skip the `TotalCount` query to improve performance, especially in large datasets. It runs a `COUNT(*)` over the whole filtered set on every request unless skipped, and relay cannot tell whether your client shows a total, so endpoints that do not display one should set `relay.WithSkip(ctx, relay.Skip{TotalCount: true})`.
 - **Non-generic support**: Even without using Go generics, you can paginate using the `any` type for flexible use cases.
 - **Computed fields**: Add database-level calculated fields using SQL expressions for sorting and pagination.
 - **Powerful filtering**: Type-safe filtering with support for comparison operators, string matching, logical combinations, and relationship filtering.
@@ -52,7 +52,10 @@ conn, err := p.Paginate(
 
 ### Cursor Encryption
 
-If you need to encrypt cursors, you can use `cursor.Base64` or `cursor.GCM` wrappers:
+Wrap the adapter with `cursor.Base64` to encode cursors, or with `cursor.GCM` to encrypt them.
+
+> [!WARNING]
+> **`cursor.Base64` does not hide anything.** A keyset cursor carries the values of the row's order-by fields, and anyone can decode it. If a client can choose to order by a field it must not see, it can read that field from the cursor. Use `cursor.GCM` for such APIs, or only let clients order by an allowlist (a proto enum, for example) of fields they may see.
 
 ```go
 // Encode cursors with Base64
@@ -249,7 +252,7 @@ The filter package provides the following types and operators:
 - `Eq`, `Neq`: Equal / Not equal
 - `Lt`, `Lte`, `Gt`, `Gte`: Less than, Less than or equal, Greater than, Greater than or equal
 - `In`, `NotIn`: In / Not in array
-- `Contains`, `StartsWith`, `EndsWith`: String pattern matching
+- `Contains`, `StartsWith`, `EndsWith`: Literal substring / prefix / suffix match (`%` and `_` in the value are not wildcards)
 - `Fold`: Case-insensitive comparison (works with all string operators)
 - `IsNull`: Null check
 
@@ -269,6 +272,73 @@ The filter package provides the following types and operators:
 - `Eq`, `Neq`, `Lt`, `Lte`, `Gt`, `Gte`: Time comparison
 - `In`, `NotIn`: In / Not in array
 - `IsNull`: Null check
+
+### Accepted Inputs and Limits
+
+`gormfilter.Scope` accepts a typed filter struct, or a `filter.Map` built by `filter.ToMap` or `protofilter.ToMap`. It refuses a plain `map[string]any`, because a map decoded from a client can name any column of the model, including ones the API never returns. Convert with `filter.Map(m)` only when the server built every key of `m` itself.
+
+`filter.ToMap` and `protofilter.ToMap` check a filter against `filter.DefaultLimits` (depth, field count, logical operators, OR branches, and the length of a list operand such as `In`: 100 values by default). A limit left at zero in your own `ComplexityLimits` is not enforced. Pass `WithComplexityLimits(...)` to change the limits, or `nil` to turn the check off. `gormfilter.Scope` checks a typed filter you hand it the same way. A server that builds a long `In` or a wide `Or` itself passes `gormfilter.WithComplexityLimits(nil)` (or its own limits) to `Scope`.
+
+Without `relay.EnsureLimits`, a paginator returns `relay.DefaultLimit` (10) items when neither `first` nor `last` is given, and caps either at `relay.DefaultMaxLimit` (100).
+
+An empty `In` or `Or` is an error, and so is a field filter left with no operator; a nil list next to another operator is silently dropped. See [A nil `In` or `Or` is not "none of these"](#a-nil-in-or-or-is-not-none-of-these) before you build a filter in server code.
+
+The `*gorm.DB` you hand to relay must not end in a top-level `Or`. GORM writes `Where(a).Or(b)` followed by more conditions as `a OR b AND ...`, so the filter and the cursor would only apply to `b`. Group it instead: `db.Where(db.Where(a).Or(b))`.
+
+### A nil `In` or `Or` is not "none of these"
+
+> [!WARNING]
+> **Never use the filter to restrict what a caller may see.** relay refuses every empty list it can recognise, but a nil `In` is the same Go value as an `In` nobody wrote, and one case below still slips through and returns every row.
+
+A filter is a struct in which every operator is a field, so "I want an `In` here" can only be said with a non-nil `In`. This is what relay does with a list:
+
+| What you pass                                                | What relay does                |
+| ------------------------------------------------------------ | ------------------------------ |
+| `In` / `Or` with values                                      | filters by them                |
+| `In` / `Or` empty but not nil (`[]T{}`)                      | **error**                      |
+| nil `In` as the only operator: `ID: &filter.ID{In: nil}`     | **error**: the field filter has no operators |
+| the same over the wire: `id: { in: [] }` arrives as `id: {}` | **error**, for the same reason |
+| nil `In` next to another operator: `{In: nil, Gt: 5}`        | ⚠️ `In` is dropped, `Gt` still applies |
+| the field filter itself left nil                             | no filtering on that field     |
+| an empty item in `And` / `Or`: `Or: [{}, {...}]`             | **error**: an empty item is true for every row, and dropping it would widen a `Not` around it |
+| anything left empty once unset parts are removed: `{NotIn: []}`, `Not: {And: []}` | **error**, for the same reason |
+
+The wire case matters because Protobuf encodes an empty `repeated` field and an unset one identically: a service that sends `In: []string{}` to another service has sent no `In` at all. What does arrive is the message around it, and a field filter with nothing in it is refused rather than dropped.
+
+Two things produce a nil list without anyone meaning to: `var ids []string` with nothing appended, and any empty list that crossed the wire.
+
+A restriction the server must enforce belongs in a `Where` on the `db`, where nothing has to be recognised: GORM writes a nil or an empty list as `IN (NULL)`, which matches no row.
+
+```go
+ids := idsThisCallerMaySee(ctx) // may be nil or empty
+
+// Leaks when ids is nil: In is dropped, and the caller's own condition is all that is left.
+db.Scopes(gormfilter.Scope(&UserFilter{ID: &filter.ID{In: ids, Neq: &self}})).Find(&users)
+
+// Safe: zero rows when ids is nil or empty.
+db.Where("id IN ?", ids).Scopes(gormfilter.Scope(clientFilter)).Find(&users)
+```
+
+`filter.Transform` checks its output too, because a hook can rename or skip keys. A field filter a hook leaves empty (for example, after moving its condition to a sibling key) is dropped; an `And` / `Or` item, a `Not`, or the whole filter left with no condition is an error.
+
+When the restriction has to travel in a request to another service and you cannot reach its `db`, send it as the only operator of its field filter, so that an empty list is refused on the other side, or check the list yourself and do not send the request.
+
+### NULL Handling
+
+Operators follow SQL: a comparison with a NULL column is neither true nor false, so `Neq`, `NotIn` and a `Not` around a comparison all leave rows with a NULL in that column out. Use `IsNull` to select them.
+
+A relationship filter is different: it means "a related row exists and matches", which is always true or false. `Not: {Company: {...}}` therefore includes rows that have no company.
+
+Keyset pagination can order by a nullable column. NULL rows come where the database puts them (after every value on PostgreSQL, before every value on MySQL and SQLite). Only a field whose Go type can hold NULL (a pointer, `sql.NullString` and the like) and that is not tagged `not null` gets the extra `OR column IS NULL` in its cursor condition; a plain `string` or `time.Time` field keeps a bare comparison.
+
+> [!WARNING]
+> **Ordering by a column that holds NULL through a plain `string`, `int` or `time.Time` field loses those rows without an error.** GORM reads the NULL as `""` (or `0`, or the zero time), the cursor carries that value, and the next page asks for `name > ''`, which no NULL row satisfies. relay cannot tell a NULL from the zero value at that point. If a column you let callers order by can be NULL, give its field a pointer or `sql.Null*` type, or make the column `NOT NULL`.
+
+### Database Support
+
+relay is tested against PostgreSQL. `Contains`, `StartsWith` and `EndsWith` behave the same on PostgreSQL, MySQL and SQLite: they match literally, and are case-sensitive unless `Fold` is set. On SQLite they use `GLOB` and on MySQL a binary comparison, because both databases' `LIKE` ignores case by default.
+
+On MySQL, `Eq`, `Neq`, `In` and `NotIn` still follow the column's collation, which ignores case by default; use a case-sensitive collation (such as `utf8mb4_bin`) on columns that need exact comparison.
 
 ### Logical Combinations
 
@@ -305,7 +375,7 @@ db.Scopes(
 
 ### Relationship Filtering
 
-The filter supports filtering by `BelongsTo/HasOne` relationships with multi-level nesting:
+The filter supports filtering by `BelongsTo/HasOne` relationships with multi-level nesting. Only relationships joined on a single column can be filtered; one with a composite key is refused.
 
 ```go
 type CountryFilter struct {
@@ -447,6 +517,9 @@ For detailed performance analysis comparing `IN` subqueries with `JOIN` approach
 
 `relay` provides seamless integration with gRPC/Protocol Buffers, including utilities for parsing proto enums, order fields, filters, and pagination requests.
 
+> [!WARNING]
+> An empty `In` or `Or` does not survive the wire: the receiver sees the list as unset. It is refused only when that leaves its field filter with no operator at all. See [A nil `In` or `Or` is not "none of these"](#a-nil-in-or-or-is-not-none-of-these).
+
 ### Protocol Buffers Definition
 
 For a complete example of proto definitions with pagination, ordering, and filtering support, see:
@@ -480,6 +553,16 @@ filterMap, err := protofilter.ToMap(
 )
 // Proto generates "CategoryId" → Converts to "CategoryID"
 ```
+
+Order fields work the same way. By default `protorelay.ParseOrderBy` turns `PRODUCT_ORDER_FIELD_CATEGORY_ID` into `CategoryId`; a model that follows Go naming passes the same conversion:
+
+```go
+orderBy, err := protorelay.ParseOrderBy(req.OrderBy, defaultOrderBy,
+    protorelay.WithOrderFieldName(filter.SmartPascalCase),
+)
+```
+
+`filter.SmartPascalCase` upper-cases only the initialisms in `filter.Initialisms` (ID, URL, API...). For a name it does not cover, pass your own function.
 
 ### Implementation Example
 
